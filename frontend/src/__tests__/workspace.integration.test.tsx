@@ -222,6 +222,10 @@ describe('Integração de Workspace (App.tsx)', () => {
     render(<App />);
     await screen.findByText(/3 conexões ativas/i);
 
+    await waitFor(() => {
+      expect(screen.getByText(/3 conexões ativas/i)).toBeInTheDocument();
+    });
+
     const botaoCarregar = screen.getByRole('button', { name: /Carregar JSON/i });
     fireEvent.click(botaoCarregar);
 
