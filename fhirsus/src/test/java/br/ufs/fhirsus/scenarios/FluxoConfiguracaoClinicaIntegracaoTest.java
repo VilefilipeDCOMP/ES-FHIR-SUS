@@ -113,7 +113,7 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
         assertThat(erroSemantica.path("erro").asText()).isEqualTo("CONFIG_INVALIDA");
         assertThat(erroSemantica.path("detalhes").size()).isPositive();
 
-        String configExpressaoForaDoRecorte = """
+        String configRegraAvancadaInvalida = """
                 {
                   "mapeamentos": [
                     {
@@ -124,7 +124,14 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
                           "caminhoOrigem": "$.resultado",
                           "caminhoDestino": "valueString",
                           "tipoConversao": "EXPRESSAO",
-                          "parametroConversao": "$string($valor)",
+                          "parametroConversao": "(",
+                          "obrigatorio": true
+                        },
+                        {
+                          "caminhoOrigem": "$.situacao",
+                          "caminhoDestino": "status",
+                          "tipoConversao": "TRANSFORMACAO",
+                          "parametroConversao": "inexistente",
                           "obrigatorio": true
                         }
                       ]
@@ -133,9 +140,11 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
                   "dominios": []
                 }
                 """;
-        HttpResponse<String> rejeicaoExpressao = postJson("/api/config", configExpressaoForaDoRecorte, JSON_MEDIA_TYPE);
-        assertThat(rejeicaoExpressao.statusCode()).isEqualTo(422);
-        assertThat(json.readTree(rejeicaoExpressao.body()).path("erro").asText()).isEqualTo("CONFIG_INVALIDA");
+        HttpResponse<String> rejeicaoRegraAvancada = postJson("/api/config", configRegraAvancadaInvalida, JSON_MEDIA_TYPE);
+        assertThat(rejeicaoRegraAvancada.statusCode()).isEqualTo(422);
+        JsonNode erroRegraAvancada = json.readTree(rejeicaoRegraAvancada.body());
+        assertThat(erroRegraAvancada.path("erro").asText()).isEqualTo("CONFIG_INVALIDA");
+        assertThat(erroRegraAvancada.path("detalhes").size()).isEqualTo(2);
 
         HttpResponse<String> ativa = get("/api/config/ativa");
         assertThat(ativa.statusCode()).isEqualTo(200);
