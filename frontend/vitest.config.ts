@@ -5,7 +5,9 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    fs: { allow: ['.', '../fhirsus/src/test/resources/fixtures'] },
+    fs: {
+      allow: ['.', '../fhirsus/src/main/resources', '../fhirsus/src/test/resources/fixtures'],
+    },
   },
   test: {
     environment: 'jsdom',
