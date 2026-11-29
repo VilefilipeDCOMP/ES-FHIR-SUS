@@ -1,4 +1,4 @@
-import { normalizarCaminhoFhirParaCatalogo } from '../data/fhirCatalog';
+import { FHIR_CATALOG, type RequisitoObrigatorioFhir } from '../data/fhirCatalog';
 import type {
   DominioValores,
   MapeamentoConfig,
@@ -8,7 +8,6 @@ import type {
 } from '../types/domain';
 import type {
   AlvoNavegacaoErro,
-  CampoFhirSpec,
   ErroValidacao,
   LinhaTerminologiaUI,
 } from '../types/ui';
@@ -240,31 +239,36 @@ function verificarLacunasArray(no: NoSaidaValidacao, caminhoAtual: string): stri
   return null;
 }
 
-/** garante que a regra serializada envie apenas os campos permitidos pelo contrato CT-03 */
+/** Envia apenas os campos da regra previstos no contrato. */
 export function serializarRegraParaContrato(regra: RegraCampo): RegraCampo {
+  const caminhoDestino = regra.caminhoDestino.trim();
+  const obrigatoriedade = {
+    obrigatorio: Boolean(regra.obrigatorio),
+    ...(regra.condicaoObrigatoriedade !== undefined && { condicaoObrigatoriedade: regra.condicaoObrigatoriedade }),
+  };
   if (regra.tipoConversao === 'CONSTANTE') {
     return {
-      caminhoDestino: regra.caminhoDestino.trim(),
+      caminhoDestino,
       tipoConversao: 'CONSTANTE',
       parametroConversao: String(regra.parametroConversao),
-      obrigatorio: Boolean(regra.obrigatorio),
+      ...obrigatoriedade,
     };
   }
   if (regra.tipoConversao === 'DIRETA') {
     return {
       caminhoOrigem: regra.caminhoOrigem.trim(),
-      caminhoDestino: regra.caminhoDestino.trim(),
+      caminhoDestino,
       tipoConversao: 'DIRETA',
       parametroConversao: null,
-      obrigatorio: Boolean(regra.obrigatorio),
+      ...obrigatoriedade,
     };
   }
   return {
     caminhoOrigem: regra.caminhoOrigem.trim(),
-    caminhoDestino: regra.caminhoDestino.trim(),
-    tipoConversao: 'DOMINIO',
-    parametroConversao: regra.parametroConversao.trim(),
-    obrigatorio: Boolean(regra.obrigatorio),
+    caminhoDestino,
+    tipoConversao: regra.tipoConversao,
+    parametroConversao: regra.tipoConversao === 'DOMINIO' ? regra.parametroConversao.trim() : regra.parametroConversao,
+    ...obrigatoriedade,
   };
 }
 
@@ -415,18 +419,22 @@ export function interpretarLocalErro(
   return undefined;
 }
 
-export interface RequisitoObrigatorio {
-  id: string;
-  descricaoLocal: string;
-  origem: 'FHIR_R4' | 'REGRA_PROJETO';
-  /** qualquer um destes caminhos canônicos do catálogo satisfaz a exigência */
-  caminhosAceitos: string[];
+/** Compara caminhos dentro de coleções independentemente da posição do item. */
+export function caminhoFhirAtendeRequisito(
+  caminho: string,
+  requisito: { caminhosAceitos: readonly string[]; objetosAceitos?: readonly string[] }
+): boolean {
+  if (!analisarCaminhoDestino(caminho).ok) return false;
+  const relativo = caminho.replace(/\[\d+\]/g, '[0]');
+  return requisito.objetosAceitos?.includes(relativo) === true || requisito.caminhosAceitos.some(
+    (aceito) => relativo === aceito || relativo.startsWith(`${aceito}.`) || relativo.startsWith(`${aceito}[`)
+  );
 }
 
 export interface ResumoObrigatorios {
   mapeados: number;
   total: number;
-  pendentes: RequisitoObrigatorio[];
+  pendentes: RequisitoObrigatorioFhir[];
   errosUx: ErroValidacao[];
   avisosUx: ErroValidacao[];
 }
@@ -441,104 +449,30 @@ export function obterRegrasDoSentido(
   return sentido === 'LEGADO_PARA_FHIR' ? map.toFHIR : map.toLegado;
 }
 
-export function extrairRequisitosObrigatorios(
-  especificacaoFhir: CampoFhirSpec[]
-): RequisitoObrigatorio[] {
-  const requisitos: RequisitoObrigatorio[] = [];
-  const grupos = new Map<string, string[]>();
-
-  for (const campo of especificacaoFhir) {
-    if (campo.origemObrigatoriedade === 'FHIR_R4') {
-      requisitos.push({
-        id: campo.caminho,
-        descricaoLocal: campo.caminho,
-        origem: 'FHIR_R4',
-        caminhosAceitos: [campo.caminho],
-      });
-    } else if (campo.origemObrigatoriedade === 'REGRA_PROJETO') {
-      requisitos.push({
-        id: campo.caminho,
-        descricaoLocal: campo.caminho,
-        origem: 'REGRA_PROJETO',
-        caminhosAceitos: [campo.caminho],
-      });
-    }
-
-    if (campo.grupoObrigatorioFhir) {
-      const lista = grupos.get(campo.grupoObrigatorioFhir) ?? [];
-      lista.push(campo.caminho);
-      grupos.set(campo.grupoObrigatorioFhir, lista);
-    }
-  }
-
-  for (const [nomeGrupo, caminhos] of grupos.entries()) {
-    requisitos.push({
-      id: `GRUPO:${nomeGrupo}`,
-      descricaoLocal: `${nomeGrupo} (${caminhos.join(' ou ')})`,
-      origem: 'FHIR_R4',
-      caminhosAceitos: caminhos,
-    });
-  }
-
-  return requisitos;
-}
-
 export function avaliarPendenciasRecurso(
   config: MapeamentoConfig,
   recurso: RecursoFhir,
   sentido: SentidoTipo,
-  especificacaoFhir: CampoFhirSpec[]
+  requisitosFhir = FHIR_CATALOG[recurso].requisitos
 ): ResumoObrigatorios {
   const idxMap = config.mapeamentos.findIndex((m) => m.recurso === recurso);
   const listaNome = sentido === 'LEGADO_PARA_FHIR' ? 'toFHIR' : 'toLegado';
   const prefixoLocal = idxMap >= 0 ? `mapeamentos[${idxMap}].${listaNome}` : `${recurso}.${listaNome}`;
   const regras = obterRegrasDoSentido(config, recurso, sentido);
-  const requisitos = extrairRequisitosObrigatorios(especificacaoFhir);
-  const pendentes: RequisitoObrigatorio[] = [];
+  const requisitos = sentido === 'LEGADO_PARA_FHIR' ? requisitosFhir : [];
+  const destinos = regras.map(({ caminhoDestino }) => caminhoDestino.trim());
+  const pendentes = requisitos.filter((req) => !destinos.some((destino) => caminhoFhirAtendeRequisito(destino, req)));
   const errosUx: ErroValidacao[] = [];
   const avisosUx: ErroValidacao[] = [];
 
-  for (const req of requisitos) {
-    const satisfeito = req.caminhosAceitos.some((caminhoCatalogo) =>
-      regras.some((r) => {
-        if (sentido === 'LEGADO_PARA_FHIR') {
-          const destCan = normalizarCaminhoFhirParaCatalogo(recurso, r.caminhoDestino);
-          if (destCan !== caminhoCatalogo) return false;
-          if (r.tipoConversao === 'CONSTANTE') {
-            return r.parametroConversao.trim() !== '';
-          }
-          return r.caminhoOrigem.trim() !== '';
-        }
-        if (r.tipoConversao === 'CONSTANTE') return false;
-        const origCan = normalizarCaminhoFhirParaCatalogo(recurso, r.caminhoOrigem);
-        return origCan === caminhoCatalogo && r.caminhoDestino.trim() !== '';
-      })
-    );
-
-    if (!satisfeito) {
-      pendentes.push(req);
-      // se o sentido estiver vazio ([]), é permitido pelo motor (retorna aviso de cobertura visual)
-      if (regras.length === 0) {
-        avisosUx.push({
-          local: `${prefixoLocal} (${req.descricaoLocal})`,
-          motivo: 'Nenhuma regra configurada neste sentido.',
-          severidade: 'AVISO',
-          campoDestino: req.caminhosAceitos[0],
-          alvo: { recurso, sentido },
-        });
-      } else if (sentido === 'LEGADO_PARA_FHIR') {
-        avisosUx.push({
-          local: `${prefixoLocal} (${req.descricaoLocal})`,
-          motivo:
-            req.origem === 'FHIR_R4'
-              ? 'Elemento obrigatório pela especificação base FHIR R4 ainda não mapeado neste sentido.'
-              : 'Campo recomendado pelo fluxo laboratorial do projeto ainda não mapeado.',
-          severidade: 'AVISO',
-          campoDestino: req.caminhosAceitos[0],
-          alvo: { recurso, sentido },
-        });
-      }
-    }
+  for (const req of pendentes) {
+    avisosUx.push({
+      local: req.caminhosAceitos.join(' ou '),
+      motivo: `${req.rotulo}: campo obrigatório ainda não mapeado na coluna Recurso FHIR R4.`,
+      severidade: 'AVISO',
+      campoDestino: req.caminhosAceitos[0],
+      alvo: { recurso, sentido, caminhoDestino: req.caminhosAceitos[0] },
+    });
   }
 
   const nomesDominios = new Set(config.dominios.map((d) => d.nome));

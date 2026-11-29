@@ -1,6 +1,7 @@
 import yaml from 'js-yaml';
-import type { MapeamentoConfig, RecursoFhir } from '../types/domain';
-import type { CampoFhirSpec, CampoLegado, ErroValidacao, TipoDadoCampo } from '../types/ui';
+import type { MapeamentoConfig } from '../types/domain';
+import type { CatalogoFhir } from '../data/fhirCatalog';
+import type { CampoLegado, ErroValidacao, TipoDadoCampo } from '../types/ui';
 import { validarConfiguracaoDesconhecida } from './configSchema';
 
 export const MAX_JSON_BYTES = 5 * 1024 * 1024; // 5 MB exatos para JSON de exemplo (UC-02 A2)
@@ -228,7 +229,7 @@ export function lerArquivoJson(file: File): Promise<ResultadoIngestao> {
  */
 export async function importarArquivoConfig(
   file: File,
-  catalogo: Record<RecursoFhir, CampoFhirSpec[]>
+  catalogo: CatalogoFhir
 ): Promise<ResultadoImportacaoConfig> {
   if (file.size > MAX_JSON_BYTES) {
     return {

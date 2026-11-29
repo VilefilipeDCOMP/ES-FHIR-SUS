@@ -1,6 +1,16 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import fixtureMvp from '../../../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json?raw';
 import App from '../App';
+import {
+  MAPEAMENTO_OBSERVATION_GUIA, OBSERVATION_FHIR_GUIA, OBSERVATION_LEGADO_GUIA,
+} from '../data/mappingGuideObservation';
+import { MappingCanvas } from '../components/mapping/MappingCanvas';
+import { CONFIG_INICIAL_SINTETICA } from '../data/syntheticExamples';
+import { mappingGateway } from '../services/mappingGateway';
+import { criarMockMappingApi } from '../services/mockMappingApi';
+import type { MapeamentoConfig } from '../types/domain';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -20,9 +30,114 @@ describe('Integração de Workspace (App.tsx)', () => {
       screen.getByRole('heading', { level: 1, name: 'Mapeamento De-Para' })
     ).toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(screen.getByText(/campos obrigatórios mapeados/i)).toBeInTheDocument();
+    await screen.findByText(/3 conexões ativas/i);
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ver pendências' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('valida os campos marcados com asterisco sob demanda e somente quando FHIR é o destino', async () => {
+    const validarNoGateway = vi.spyOn(mappingGateway, 'validarConfiguracao');
+    const salvarNoGateway = vi.spyOn(mappingGateway, 'salvarConfiguracao');
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    const camposFhir = within(screen.getByRole('group', { name: 'Campos FHIR' }));
+    const camposMarcados = camposFhir.getAllByRole('button', { description: '* Campo obrigatório' });
+    expect(camposMarcados.map((campo) => campo.getAttribute('title'))).toEqual([
+      'resourceType', 'identifier[0].value', 'status', 'intent',
+      'code.coding[0].code', 'code.text', 'subject.reference', 'subject.display',
+    ]);
+    expect(camposMarcados.every((campo) => campo.textContent?.includes('*'))).toBe(true);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(validarNoGateway).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    const resultado = within(await screen.findByRole('status'));
+    expect(resultado.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(resultado.getAllByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).toHaveLength(6);
+    expect(resultado.getByText('status', { selector: 'code' })).toBeInTheDocument();
+    expect(resultado.getByText('intent', { selector: 'code' })).toBeInTheDocument();
+    expect(resultado.getByText('subject.reference ou subject.display', { selector: 'code' })).toBeInTheDocument();
+    expect(resultado.queryByRole('button', { name: /Localizar no editor/i })).not.toBeInTheDocument();
+    expect(validarNoGateway).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(resultado.getByRole('button', { name: 'Fechar alerta' }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    const resultadoSalvar = within(await screen.findByRole('status'));
+    expect(resultadoSalvar.getByText('Mapeie os campos obrigatórios antes de salvar.')).toBeInTheDocument();
+    expect(resultadoSalvar.getByText('subject.reference ou subject.display', { selector: 'code' })).toBeInTheDocument();
+    expect(salvarNoGateway).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    await screen.findByText('A validação encontrou pendências no mapeamento.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(camposFhir.queryByRole('button', { description: '* Campo obrigatório' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Patient' } });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    const validacaoLegado = within(await screen.findByRole('status'));
+    expect(validacaoLegado.getByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
+    expect(validacaoLegado.queryByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).not.toBeInTheDocument();
+  });
+
+  it('importa a fixture completa na Prévia do mapeamento sem pendências de cobertura FHIR', async () => {
+    const { container } = render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
+    const arquivo = new File([fixtureMvp], 'mapeamento-mvp-sintetico.json', { type: 'application/json' });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [arquivo] } });
+
+    const resultado = within(await screen.findByRole('status'));
+    expect(resultado.getByText(/Configuração carregada no rascunho/)).toBeInTheDocument();
+    expect(resultado.queryByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(JSON.parse(fixtureMvp));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+    const campos = within(screen.getByRole('group', { name: 'Campos FHIR' }));
+    const marcado = campos.getByRole('button', { name: 'subject.reference', description: '* Campo obrigatório' });
+    expect(marcado.parentElement).toHaveClass('border-emerald-300');
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    expect(await screen.findByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
+  });
+
+  it('mantém a navegação para o editor quando o erro está em outro recurso ou sentido', async () => {
+    vi.spyOn(mappingGateway, 'validarConfiguracao').mockResolvedValue({
+      acao: 'VALIDAR',
+      sucesso: false,
+      timestamp: new Date().toISOString(),
+      mensagemResumo: 'Configuração rejeitada pelo validador do servidor.',
+      erros: [{
+        local: 'status',
+        motivo: 'Regra inválida.',
+        severidade: 'ERRO',
+        alvo: { recurso: 'Observation', sentido: 'LEGADO_PARA_FHIR' },
+      }],
+      avisos: [],
     });
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Localizar no editor (Observation · Legado → FHIR)' }));
+    expect(screen.getByRole('combobox', { name: /Recurso FHIR/ })).toHaveValue('Observation');
+    expect(screen.getByRole('button', { name: 'Legado → FHIR' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('mantém o erro de comunicação inicial visível até o usuário fechar o alerta', async () => {
+    vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockRejectedValue(new Error('HTTP 503'));
+    render(<App />);
+
+    const alerta = await screen.findByRole('status');
+    expect(within(alerta).getByText(/modo offline/i)).toBeInTheDocument();
+    fireEvent.click(within(alerta).getByRole('button', { name: 'Fechar alerta' }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('Cenário 1: carrega configuração com dois recursos e alterna entre sentidos exibindo apenas as regras da aba', async () => {
@@ -32,7 +147,8 @@ describe('Integração de Workspace (App.tsx)', () => {
     await waitFor(() => {
       expect(screen.getByText(/3 conexões ativas/i)).toBeInTheDocument();
     });
-    expect(screen.getByText(/numeroPedido/i)).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Campos legados' }))
+      .getByRole('button', { name: 'numeroPedido' })).toBeInTheDocument();
 
     // Alterna para Legado -> FHIR em ServiceRequest (toFHIR tem 0 regras)
     fireEvent.click(screen.getByRole('button', { name: /Legado → FHIR/i }));
@@ -45,16 +161,17 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.getAllByText(/valueQuantity\.value/i).length).toBeGreaterThanOrEqual(1);
   });
 
-  it('permite alternar abas entre Mapeamento e Prévia JSON', async () => {
+  it('permite alternar abas entre Mapeamento de campos e Prévia do mapeamento', async () => {
     render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
 
-    const abaPrevia = screen.getByRole('button', { name: /Prévia JSON/i });
+    const abaPrevia = screen.getByRole('button', { name: 'Prévia do mapeamento' });
     fireEvent.click(abaPrevia);
 
-    expect(screen.getByText(/Prévia do MapeamentoConfig/i)).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: /Importar e Ativar \(UC-04\)/i })
-    ).toBeInTheDocument();
+    expect(screen.getByText('Prévia do MapeamentoConfig')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Importar e Ativar (UC-04)' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Importar para rascunho' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Baixar JSON' })).toBeEnabled();
 
     const abaCampos = screen.getByRole('button', { name: /Mapeamento de campos/i });
     fireEvent.click(abaCampos);
@@ -63,8 +180,47 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.getByText('Recurso FHIR R4')).toBeInTheDocument();
   });
 
+  it('recolhe as regras por clique e teclado e atualiza o contador durante a troca de sentido', async () => {
+    const usuario = userEvent.setup();
+    render(<App />);
+    await screen.findByText('3 regras');
+
+    const controle = screen.getByRole('button', { name: /^Regras configuradas em ServiceRequest\.toLegado/i });
+    const conteudo = document.getElementById(controle.getAttribute('aria-controls')!)!;
+    expect(controle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(conteudo).getAllByRole('button')).toHaveLength(3);
+
+    await usuario.click(controle);
+    expect(controle).toHaveAttribute('aria-expanded', 'false');
+    expect(controle).toHaveTextContent('3 regras');
+    expect(controle).toHaveTextContent('Expandir');
+    expect(conteudo).not.toBeVisible();
+    expect(within(conteudo).queryByRole('button')).not.toBeInTheDocument();
+
+    await usuario.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    expect(controle).toHaveTextContent('ServiceRequest.toFHIR');
+    expect(controle).toHaveTextContent('0 regras');
+    expect(controle).toHaveAttribute('aria-expanded', 'false');
+    await usuario.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    expect(controle).toHaveTextContent('3 regras');
+
+    controle.focus();
+    await usuario.keyboard('{Enter}');
+    expect(controle).toHaveAttribute('aria-expanded', 'true');
+    expect(controle).toHaveTextContent('Recolher');
+
+    await usuario.keyboard(' ');
+    expect(controle).toHaveAttribute('aria-expanded', 'false');
+    await usuario.keyboard(' ');
+    expect(controle).toHaveAttribute('aria-expanded', 'true');
+
+    await usuario.click(within(conteudo).getByRole('button', { name: /Copiar valor.*numeroPedido/i }));
+    expect(screen.getByRole('complementary', { name: 'Regras de transformação' })).toBeVisible();
+  });
+
   it('abre o modal de carregar JSON e permite selecionar exemplo', async () => {
     render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
 
     const botaoCarregar = screen.getByRole('button', { name: /Carregar JSON/i });
     fireEvent.click(botaoCarregar);
@@ -85,20 +241,384 @@ describe('Integração de Workspace (App.tsx)', () => {
     });
 
     // Clica na regra DIRETA ($.identifier[0].value -> numeroPedido)
-    fireEvent.click(screen.getByRole('button', { name: /numeroPedido/i }));
-    expect(screen.getByLabelText(/Direta \(DIRETA \/ COPIAR\)/i)).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*numeroPedido/i }));
+    expect(screen.getByRole('radio', { name: 'Copiar valor' })).toBeChecked();
 
     // Com o drawer ainda aberto, clica na regra DOMINIO ($.code.coding[0].code -> codigoExame)
-    fireEvent.click(screen.getByRole('button', { name: /codigoExame/i }));
-    expect(screen.getByLabelText(/Tabela de códigos \(DOMINIO \/ TABELA\)/i)).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: /Traduzir código por tabela.*codigoExame/i }));
+    expect(screen.getByRole('radio', { name: 'Traduzir código por tabela' })).toBeChecked();
 
     // Com o drawer ainda aberto, clica na regra CONSTANTE ("CLINICA_DEMO" -> origem)
     fireEvent.click(screen.getByRole('button', { name: /CLINICA_DEMO/i }));
-    expect(screen.getByLabelText(/Constante literal \(CONSTANTE\)/i)).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Preencher valor fixo' })).toBeChecked();
     expect(screen.queryByLabelText(/Caminho de origem/i)).not.toBeInTheDocument();
 
     // Alterna o sentido com o drawer aberto: o drawer deve fechar para não vazar contexto
     fireEvent.click(screen.getByRole('button', { name: /Legado → FHIR/i }));
     expect(screen.queryByLabelText(/Regras de transformação/i)).not.toBeInTheDocument();
+  });
+
+  it('adiciona e reordena campos legados e cria uma constante pelo destino', async () => {
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    const adicionar = (caminho: string) => {
+      fireEvent.click(screen.getByRole('button', { name: '+ Campo legado' }));
+      fireEvent.change(screen.getByLabelText('Caminho do campo legado'), { target: { value: caminho } });
+      fireEvent.click(screen.getByRole('button', { name: 'Adicionar campo' }));
+    };
+    adicionar('dados[*]');
+    expect(screen.getByRole('alert')).toHaveTextContent(/sintaxe de caminho/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    adicionar('laboratorio.codigo');
+    adicionar('laboratorio.setor');
+    expect(screen.getByRole('button', { name: 'Subir laboratorio.codigo na coluna Legado' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Subir laboratorio.setor na coluna Legado' }));
+    expect(screen.getByRole('button', { name: 'Descer laboratorio.codigo na coluna Legado' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar JSON' }));
+    fireEvent.click(screen.getByRole('button', { name: /^JSON Legado/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Usar exemplo/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Avançar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar campos legados' }));
+    expect(screen.getByRole('button', { name: 'Subir numeroPedido na coluna Legado' })).toBeDisabled();
+    const controles = within(screen.getByRole('group', { name: 'Campos legados' }))
+      .getAllByRole('button', { name: /^Subir laboratorio\./ });
+    expect(controles.map((botao) => botao.getAttribute('aria-label'))).toEqual([
+      'Subir laboratorio.setor na coluna Legado',
+      'Subir laboratorio.codigo na coluna Legado',
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar constante em laboratorio.codigo' }));
+    expect(screen.queryByLabelText(/Caminho de origem/i)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Valor constante' }), { target: { value: '001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar regra' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    expect(screen.getByText(/"caminhoDestino": "laboratorio.codigo"/)).toHaveTextContent(
+      /"caminhoDestino": "laboratorio\.codigo",\s*"tipoConversao": "CONSTANTE",\s*"parametroConversao": "001"/
+    );
+  });
+
+  it('permite abrir uma constante pelo campo FHIR mantendo a ordem do catálogo', async () => {
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+
+    const camposFhir = within(screen.getByRole('group', { name: 'Campos FHIR' }));
+    expect(camposFhir.getAllByRole('button')[0]).toHaveTextContent('resourceType');
+    expect(camposFhir.queryByRole('button', { name: /^Subir |^Descer / })).not.toBeInTheDocument();
+    fireEvent.click(camposFhir.getByRole('button', { name: 'resourceType' }));
+    const editor = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(editor.getByRole('textbox', { name: 'Caminho de destino' })).toHaveValue('resourceType');
+    expect(editor.queryByLabelText(/Caminho de origem/i)).not.toBeInTheDocument();
+  });
+
+  it('lista os oito recursos do MVP e carrega um exemplo correspondente ao recurso selecionado', async () => {
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    const recursos = screen.getByRole('combobox', { name: /Recurso FHIR/ });
+    expect(within(recursos).getAllByRole('option').map((opcao) => opcao.textContent)).toEqual([
+      'ServiceRequest', 'Patient', 'Practitioner', 'PractitionerRole',
+      'Organization', 'DiagnosticReport', 'Observation', 'Specimen',
+    ]);
+    fireEvent.change(recursos, { target: { value: 'PractitionerRole' } });
+    expect(screen.getByText('$.code[0].coding[0].code')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar JSON' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Usar exemplo (FHIR PractitionerRole)' }));
+    const exemplo = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Conteúdo JSON' });
+    expect(JSON.parse(exemplo.value)).toHaveProperty('resourceType', 'PractitionerRole');
+  });
+
+  it.each(['LEGADO_PARA_FHIR', 'FHIR_PARA_LEGADO'] as const)(
+    'alinha a seta ao nome do campo e oculta a conexão ao rolar [%s]', (sentido) => {
+    render(<MappingCanvas recurso="Patient" sentido={sentido}
+      camposLegado={[{ caminho: 'nome', tipo: 'string', valorExemplo: 'Ana' }]}
+      camposFhir={[{ caminho: 'name[0].text', tipo: 'string', descricao: 'Nome' }]}
+      regras={[{
+        caminhoOrigem: sentido === 'LEGADO_PARA_FHIR' ? '$.nome' : '$.name[0].text',
+        caminhoDestino: sentido === 'LEGADO_PARA_FHIR' ? 'name[0].text' : 'nome',
+        tipoConversao: 'DIRETA', parametroConversao: null, obrigatorio: false,
+      }]}
+      onCriarConexao={vi.fn()} onSelecionarRegra={vi.fn()} onAdicionarConstante={vi.fn()}
+      onAdicionarCampoLegado={() => ({ ok: true })} onMoverCampoLegado={vi.fn()} />);
+
+    const legado = screen.getByRole('group', { name: 'Campos legados' });
+    const fhir = screen.getByRole('group', { name: 'Campos FHIR' });
+    const setas = screen.getByTestId('conexoes-mapeamento');
+    const campoLegado = within(legado).getByRole('button', { name: /^(\$\.)?nome\b/i }).firstElementChild!;
+    const campoFhir = within(fhir).getByRole('button', { name: /name\[0\]\.text/ }).firstElementChild!;
+    const medir = (elemento: Element, x: number, largura: number) =>
+      vi.spyOn(elemento, 'getBoundingClientRect').mockReturnValue(new DOMRect(x, 100, largura, 200));
+
+    const fhirNoDestino = sentido === 'LEGADO_PARA_FHIR';
+    expect(fhirNoDestino ? legado : fhir).toHaveClass('col-start-1');
+    expect(fhirNoDestino ? fhir : legado).toHaveClass('col-start-3');
+    medir(legado, fhirNoDestino ? 0 : 240, 180);
+    medir(setas.parentElement!, 180, 60);
+    medir(fhir, fhirNoDestino ? 240 : 0, 180);
+    const posicaoLegado = medir(campoLegado, 0, 180);
+    posicaoLegado.mockReturnValue(new DOMRect(0, 110, 180, 30));
+    medir(campoFhir, 240, 180).mockReturnValue(new DOMRect(240, 130, 180, 30));
+    fireEvent.scroll(legado);
+    expect(setas.querySelector('path[marker-end]')).toHaveAttribute('d',
+      sentido === 'LEGADO_PARA_FHIR'
+        ? 'M 3 25 C 30 25, 30 45, 57 45'
+        : 'M 3 45 C 30 45, 30 25, 57 25');
+
+    posicaoLegado.mockReturnValue(new DOMRect(0, 60, 180, 30));
+    fireEvent.scroll(legado);
+    expect(setas.querySelector('path[marker-end]')).not.toBeInTheDocument();
+
+    posicaoLegado.mockReturnValue(new DOMRect(0, 110, 180, 30));
+    fireEvent.scroll(legado);
+    expect(setas.querySelector('path[marker-end]')).toBeInTheDocument();
+  });
+
+  it('exibe a obrigação no catálogo FHIR somente quando ele é o destino', async () => {
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    const camposFhir = within(screen.getByRole('group', { name: 'Campos FHIR' }));
+    const origem = camposFhir.getByRole('button', { name: '$.status', pressed: false });
+    expect(origem).not.toHaveTextContent('*');
+    expect(origem).not.toHaveAccessibleDescription(/campo obrigatório/i);
+    expect(camposFhir.queryByText('code', { exact: true })).not.toBeInTheDocument();
+    expect(camposFhir.queryByText(/situação do pedido/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Buscar campo FHIR' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    const destino = camposFhir.getByRole('button', { name: 'status' });
+    expect(destino).toHaveTextContent('*');
+    expect(destino).toHaveAccessibleDescription(/campo obrigatório/i);
+  });
+
+  it.each([
+    { recurso: 'ServiceRequest', lista: 'toLegado', primeiro: 'numeroPedido', segundo: 'codigoExame' },
+    { recurso: 'Observation', lista: 'toFHIR', primeiro: 'codigoExame', segundo: 'situacao' },
+  ] as const)('preserva a ordem de $lista ao salvar e reabrir', async ({ recurso, lista, primeiro, segundo }) => {
+    vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockImplementation(
+      () => criarMockMappingApi(CONFIG_INICIAL_SINTETICA).buscarConfiguracaoAtiva()
+    );
+    const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao');
+    const { unmount } = render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    const selecionarContexto = () => {
+      if (lista === 'toFHIR') {
+        fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: recurso } });
+        fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+      }
+    };
+    selecionarContexto();
+    const obterOrdemNaTela = () => within(screen.getByRole('group', { name: 'Campos legados' }))
+      .getAllByRole('button', { name: /^Subir / })
+      .map((botao) => botao.getAttribute('aria-label')!.slice('Subir '.length, -' na coluna Legado'.length));
+    const ordemInicial = obterOrdemNaTela();
+    fireEvent.click(screen.getByRole('button', { name: `Subir ${segundo} na coluna Legado` }));
+    const ordemEsperada = [segundo, primeiro, ...ordemInicial.slice(2)];
+    expect(obterOrdemNaTela()).toEqual(ordemEsperada);
+    expect(screen.getByText(/alterações não salvas/i)).toBeInTheDocument();
+
+    const caminhosSalvos = (config: MapeamentoConfig) => config.mapeamentos
+      .find((item) => item.recurso === recurso)![lista].flatMap((regra) =>
+        lista === 'toLegado' ? [regra.caminhoDestino]
+          : regra.caminhoOrigem ? [regra.caminhoOrigem.slice(2)] : []
+      );
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const previa = screen.getByText(/"mapeamentos":/);
+    expect(caminhosSalvos(JSON.parse(previa.textContent!))).toEqual(ordemEsperada);
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    await screen.findByText(/Configuração salva no armazenamento local/i);
+    const enviada = salvar.mock.calls[0]![0];
+    expect(caminhosSalvos(enviada)).toEqual(ordemEsperada);
+    const oposta = lista === 'toLegado' ? 'toFHIR' : 'toLegado';
+    expect(enviada.mapeamentos.find((item) => item.recurso === recurso)![oposta])
+      .toEqual(CONFIG_INICIAL_SINTETICA.mapeamentos.find((item) => item.recurso === recurso)![oposta]);
+
+    unmount();
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+    selecionarContexto();
+    expect(obterOrdemNaTela()).toEqual(ordemEsperada);
+  });
+
+  it('move um campo em relação ao próximo resultado visível da busca', async () => {
+    const config = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const pedido = config.mapeamentos.find((item) => item.recurso === 'ServiceRequest')!;
+    pedido.toLegado[0]!.caminhoDestino = 'pedido.numero';
+    pedido.toLegado[2]!.caminhoDestino = 'pedido.origem';
+    vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockResolvedValue(config);
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    const busca = screen.getByRole('searchbox', { name: 'Buscar campo legado' });
+    fireEvent.change(busca, { target: { value: 'pedido.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Subir pedido.origem na coluna Legado' }));
+    expect(screen.getByRole('button', { name: 'Subir pedido.origem na coluna Legado' })).toBeDisabled();
+
+    fireEvent.change(busca, { target: { value: '' } });
+    const campos = within(screen.getByRole('group', { name: 'Campos legados' }));
+    expect(campos.getAllByRole('button', { name: /^Subir / }).map((botao) => botao.getAttribute('aria-label')))
+      .toEqual([
+        'Subir pedido.origem na coluna Legado',
+        'Subir codigoExame na coluna Legado',
+        'Subir pedido.numero na coluna Legado',
+      ]);
+  });
+
+  it('carrega o exercício do guia, preserva outros recursos e testa nos dois sentidos', async () => {
+    const inicial = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const dominioExistente = { nome: 'codigos_exames', equivalencia: { LOCAL: '9999' } };
+    inicial.dominios.push(dominioExistente);
+    vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockResolvedValue(inicial);
+    const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao')
+      .mockImplementation(criarMockMappingApi(inicial).salvarConfiguracao);
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir Campos' }));
+    expect(screen.getByRole('button', { name: 'Mapeamento de campos' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir Domínios' }));
+    expect(screen.getByRole('button', { name: 'Domínios' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir Prévia do mapeamento' }));
+    expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(inicial);
+    expect(screen.getByRole('button', { name: 'Prévia do mapeamento' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar exemplo de Observation no rascunho' }));
+    expect(screen.getByRole('combobox', { name: /Recurso FHIR/ })).toHaveValue('Observation');
+    expect(screen.getByRole('button', { name: 'Mapeamento de campos' })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    await screen.findByText(/Validação local \(mock\) concluída sem erros/i);
+
+    const testarComSaida = async (esperada: object) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+      const saida = await screen.findByText('Ver saída convertida do teste');
+      expect(JSON.parse(saida.parentElement!.querySelector('pre')!.textContent!)).toEqual(esperada);
+    };
+    await testarComSaida(OBSERVATION_FHIR_GUIA);
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    await testarComSaida(OBSERVATION_LEGADO_GUIA);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const rascunho: MapeamentoConfig = JSON.parse(screen.getByText(/"mapeamentos":/).textContent!);
+    expect(rascunho.mapeamentos.find((m) => m.recurso === 'ServiceRequest')).toEqual(inicial.mapeamentos[0]);
+    expect(rascunho.dominios).toContainEqual(dominioExistente);
+    expect(rascunho.mapeamentos.find((m) => m.recurso === 'Observation')?.toFHIR)
+      .toContainEqual(expect.objectContaining({ caminhoOrigem: '$.codigoExame', parametroConversao: 'codigos_exames_guia' }));
+    expect(salvar).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    await screen.findByText(/Configuração salva no armazenamento local/i);
+    expect(salvar).toHaveBeenCalledWith(rascunho);
+  });
+
+  it('converte o resultado retificado, omite a unidade opcional e rejeita resultado ausente', async () => {
+    const { codigoExame, situacao, resultado, unidade } = OBSERVATION_LEGADO_GUIA;
+    const semUnidade = { codigoExame, situacao, resultado };
+    const semResultado = { codigoExame, situacao, unidade };
+    const executar = (exemploJson: Record<string, unknown>) =>
+      criarMockMappingApi(MAPEAMENTO_OBSERVATION_GUIA).testarConversao({
+        config: MAPEAMENTO_OBSERVATION_GUIA, recurso: 'Observation', sentido: 'LEGADO_PARA_FHIR', exemploJson,
+      });
+
+    const retificado = await executar({ ...OBSERVATION_LEGADO_GUIA, situacao: 'RETIFICADO', resultado: 94.2 });
+    const semUnidadeConvertido = await executar(semUnidade);
+    const semResultadoConvertido = await executar(semResultado);
+
+    expect(retificado.sucesso).toBe(true);
+    expect(retificado.payloadSaida).toMatchObject({ status: 'corrected', valueQuantity: { value: 94.2 } });
+    expect(semUnidadeConvertido.sucesso).toBe(true);
+    expect(semUnidadeConvertido.payloadSaida?.valueQuantity).toEqual({ value: 92.4 });
+    expect(semResultadoConvertido.sucesso).toBe(false);
+    expect(semResultadoConvertido.erros[0]).toMatchObject({
+      alvo: { caminhoDestino: 'valueQuantity.value' },
+      motivo: expect.stringContaining('CAMPO_OBRIGATORIO'),
+    });
+  });
+
+  it('organiza o guia em cinco seções e copia apenas blocos com feedback', async () => {
+    const clipboard = vi.fn().mockResolvedValue(undefined);
+    const propriedade = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } });
+    try {
+      render(<App />);
+      await screen.findByText(/3 conexões ativas/i);
+      fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+      const links = screen.getByRole('navigation', { name: 'Nesta página' });
+      expect(within(links).getAllByRole('link').map((link) => link.textContent)).toEqual([
+        'Visão geral e passo a passo', 'Caminhos e obrigatoriedade', 'Regras básicas',
+        'Regras avançadas', 'Exemplo de Observation',
+      ]);
+      const guia = within(screen.getByRole('region', { name: 'Como configurar um mapeamento' }));
+      expect(guia.queryByText(/Assistente externo|Pedir ajuda a um assistente de IA/i)).not.toBeInTheDocument();
+      fireEvent.click(within(links).getByRole('link', { name: 'Caminhos e obrigatoriedade' }));
+      expect(screen.getByRole('heading', { name: 'Caminhos e obrigatoriedade' })).toHaveFocus();
+
+      for (const tabela of guia.getAllByRole('table')) {
+        expect(within(tabela).queryByRole('button', { name: /^Copiar/ })).not.toBeInTheDocument();
+      }
+      expect(guia.queryByRole('button', { name: 'Copiar $.identifier[0].value' })).not.toBeInTheDocument();
+      const transformacao = guia.getByText('Converter ou formatar valor (TRANSFORMACAO)', { selector: 'summary' });
+      fireEvent.click(transformacao);
+      const catalogo = within(transformacao.closest('details')!);
+      expect(catalogo.getAllByRole('heading', { level: 4 }).map((titulo) => titulo.textContent)).toEqual([
+        'apenas_numeros — Limpar identificadores',
+        'para_decimal — Converter texto em número',
+        'formatar_data(...) — Converter datas, horas e fusos',
+      ]);
+      expect(catalogo.getByText('"001024"')).toBeVisible();
+      expect(catalogo.getByText('92.4')).toBeVisible();
+      expect(catalogo.getByText('formatar_data(dd/MM/uuuu, uuuu-MM-dd)')).toBeVisible();
+      expect(catalogo.getByText('"20260114 233000"')).toBeVisible();
+      expect(catalogo.queryByText(/data_para_iso|iso_para_data/)).not.toBeInTheDocument();
+
+      fireEvent.click(guia.getByText('Fórmulas com JSONata', { selector: 'summary' }));
+      fireEvent.click(guia.getByRole('button', { name: 'Copiar fórmula · decidir com se, então e senão' }));
+      expect(clipboard).toHaveBeenLastCalledWith(expect.stringContaining('$exists($valor)'));
+      fireEvent.click(guia.getByRole('button', { name: 'Copiar mapeamentoconfig de observation' }));
+      expect(JSON.parse(clipboard.mock.lastCall![0]).mapeamentos[0].recurso).toBe('Observation');
+      await waitFor(() => expect(guia.getAllByText('Copiado!')).toHaveLength(2));
+    } finally {
+      if (propriedade) Object.defineProperty(navigator, 'clipboard', propriedade);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('gerencia domínios no rascunho, preserva as referências e exibe o guia', async () => {
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Domínios' }));
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar domínio' }), { target: { value: 'status_lab' } });
+    expect(screen.queryByRole('button', { name: /^exames_clinica_para_lab/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^status_lab_para_fhir/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar domínio' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /^exames_clinica_para_lab/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir domínio' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/referenciado/i);
+    fireEvent.change(screen.getByLabelText('Nome do domínio'), { target: { value: 'exames_atualizados' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar domínio' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Novo domínio' }));
+    fireEvent.change(screen.getByLabelText('Nome do domínio'), { target: { value: 'amostras' } });
+    fireEvent.change(screen.getByLabelText('Código de origem 1'), { target: { value: 'URINA' } });
+    fireEvent.change(screen.getByLabelText('Código de destino 1'), { target: { value: 'UR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar domínio' }));
+    expect(screen.getByRole('button', { name: /^amostras/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    expect(screen.getByText(/"parametroConversao": "exames_atualizados"/)).toHaveTextContent(/"URINA": "UR"/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Domínios' }));
+    fireEvent.click(screen.getByRole('button', { name: /^amostras/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir domínio' }));
+    expect(screen.queryByRole('button', { name: /^amostras/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+    expect(screen.getByRole('heading', { name: 'Como configurar um mapeamento' })).toBeInTheDocument();
   });
 });

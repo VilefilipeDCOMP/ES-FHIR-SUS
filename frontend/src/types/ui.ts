@@ -2,13 +2,6 @@ import type { RecursoFhir, SentidoTipo } from './domain';
 
 export type TipoDadoCampo = 'string' | 'number' | 'boolean' | 'object' | 'array' | 'null';
 
-/**
- * - FHIR_R4: folha primitiva com cardinalidade mínima 1..1 na especificação HL7 FHIR R4.
- * - REGRA_PROJETO: opcional no FHIR R4 base, mas exigido pelo fluxo laboratorial do projeto.
- * - OPCIONAL: facultativo (pode ainda compor um grupoObrigatorioFhir de elemento complexo 1..1).
- */
-export type OrigemObrigatoriedade = 'FHIR_R4' | 'REGRA_PROJETO' | 'OPCIONAL';
-
 export type ContextoTesteKey = `${RecursoFhir}:${SentidoTipo}`;
 
 export interface CampoLegado {
@@ -17,7 +10,8 @@ export interface CampoLegado {
   /** caminho JSONPath correspondente para leitura na origem (ex.: $.numeroPedido) */
   caminhoJsonPath?: string;
   valorExemplo: string;
-  tipo: TipoDadoCampo;
+  tipo?: TipoDadoCampo;
+  manual?: boolean;
 }
 
 export interface CampoFhirSpec {
@@ -25,14 +19,6 @@ export interface CampoFhirSpec {
   caminho: string;
   descricao: string;
   tipo: string;
-  origemObrigatoriedade: OrigemObrigatoriedade;
-  /**
-   * identifica um elemento pai complexo 1..1 na especificação FHIR R4
-   * (ex.: "Observation.code" é satisfeito por "code.coding[0].code" OU "code.text").
-   */
-  grupoObrigatorioFhir?: string;
-  /** indica se o caminho envolve uma coleção (0..*) no JSON FHIR R4 */
-  colecaoFhir?: boolean;
 }
 
 export interface LinhaTerminologiaUI {

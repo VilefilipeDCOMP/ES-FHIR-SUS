@@ -13,7 +13,7 @@ export const EXEMPLO_LEGADO_SINTETICO: Record<string, unknown> = {
   },
 };
 
-export const EXEMPLOS_FHIR_SINTETICOS: Partial<Record<RecursoFhir, Record<string, unknown>>> = {
+export const EXEMPLOS_FHIR_SINTETICOS: Record<RecursoFhir, Record<string, unknown>> = {
   ServiceRequest: {
     resourceType: 'ServiceRequest',
     identifier: [
@@ -68,6 +68,38 @@ export const EXEMPLOS_FHIR_SINTETICOS: Partial<Record<RecursoFhir, Record<string
     name: [{ text: 'PACIENTE SINTETICO EXEMPLO' }],
     gender: 'male',
     birthDate: '1990-01-15',
+  },
+  Practitioner: {
+    resourceType: 'Practitioner',
+    id: 'prof-001',
+    identifier: [{ value: 'PROF-001' }],
+    name: [{ text: 'Profissional Exemplo' }],
+  },
+  PractitionerRole: {
+    resourceType: 'PractitionerRole',
+    practitioner: { reference: 'Practitioner/prof-001' },
+    organization: { reference: 'Organization/org-001' },
+    code: [{
+      coding: [{ system: 'http://terminology.hl7.org/CodeSystem/practitioner-role', code: 'doctor' }],
+      text: 'Médico',
+    }],
+  },
+  Organization: {
+    resourceType: 'Organization',
+    id: 'org-001',
+    identifier: [{ value: 'ORG-001' }],
+    name: 'Clínica Exemplo',
+  },
+  Specimen: {
+    resourceType: 'Specimen',
+    identifier: [{ value: 'AM-001' }],
+    status: 'available',
+    type: {
+      coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0487', code: 'SER' }],
+      text: 'Soro',
+    },
+    subject: { reference: 'Patient/pac-001' },
+    collection: { collectedDateTime: '2026-01-15T09:30:00-03:00' },
   },
 };
 

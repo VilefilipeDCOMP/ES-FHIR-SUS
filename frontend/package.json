@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "js-yaml": "^4.1.0",
+    "jsonata": "^2.2.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zod": "^3.24.0"

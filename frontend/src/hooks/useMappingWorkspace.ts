@@ -7,7 +7,6 @@ import type {
   SentidoTipo,
 } from '../types/domain';
 import type {
-  CampoFhirSpec,
   CampoLegado,
   ContextoTesteKey,
   ErroValidacao,
@@ -15,15 +14,22 @@ import type {
   ResultadoAcaoLocal,
   ResultadoOperacao,
 } from '../types/ui';
+import type { CatalogoFhir } from '../data/fhirCatalog';
 import { CONFIG_INICIAL_SINTETICA } from '../data/syntheticExamples';
+import {
+  MAPEAMENTO_OBSERVATION_GUIA, OBSERVATION_FHIR_GUIA, OBSERVATION_LEGADO_GUIA,
+} from '../data/mappingGuideObservation';
+import { extrairCamposSimples } from '../utils/jsonIngest';
 import { SemConfigAtivaError, type MappingGateway } from '../services/mappingGateway';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
+import { caminhoLegadoDaRegra, ordenarRegrasPelosCampos, trocarPosicaoDosCampos } from '../utils/fieldOrder';
 import {
   analisarCaminhoDestino,
   analisarCaminhoOrigem,
   avaliarPendenciasRecurso,
   criarTabelaInversa,
   listarReferenciasDominio,
+  obterRegrasDoSentido,
   renomearDominioNaConfig,
   serializarConfigParaContrato,
   serializarRegraParaContrato,
@@ -48,7 +54,7 @@ function converterDestinoParaOrigemInversa(caminhoDestino: string): string {
 
 export function useMappingWorkspace(
   gateway: MappingGateway,
-  catalogoFhir: Record<RecursoFhir, CampoFhirSpec[]>
+  catalogoFhir: CatalogoFhir
 ) {
   const [activeConfig, setActiveConfig] = useState<MapeamentoConfig>(CONFIG_VAZIA);
   const [draftConfig, setDraftConfig] = useState<MapeamentoConfig>(CONFIG_VAZIA);
@@ -61,15 +67,39 @@ export function useMappingWorkspace(
   const [camposLegadoPorRecurso, setCamposLegadoPorRecurso] = useState<
     Partial<Record<RecursoFhir, CampoLegado[]>>
   >({});
+  const [ordemLegadoPorContexto, setOrdemLegadoPorContexto] = useState<
+    Partial<Record<ContextoTesteKey, string[]>>
+  >({});
   const [exemplosTeste, setExemplosTeste] = useState<
     Partial<Record<ContextoTesteKey, Record<string, unknown>>>
   >({});
 
-  const [resultadoOperacao, setResultadoOperacao] = useState<ResultadoOperacao | null>(null);
+  const [resultadoOperacao, setResultadoOperacao] = useState<
+    (ResultadoOperacao & { contexto?: ContextoTesteKey }) | null
+  >(null);
   const [carregando, setCarregando] = useState(false);
 
   const chaveContexto: ContextoTesteKey = `${recursoAtual}:${sentidoAtual}`;
-  const camposLegadoAtuais = camposLegadoPorRecurso[recursoAtual] ?? [];
+  const camposLegadoAtuais = useMemo(() => {
+    const campos = new Map(
+      (camposLegadoPorRecurso[recursoAtual] ?? []).map((campo) => [campo.caminho, campo])
+    );
+    const caminhosDasRegras = obterRegrasDoSentido(draftConfig, recursoAtual, sentidoAtual)
+      .map((regra) => caminhoLegadoDaRegra(regra, sentidoAtual))
+      .filter((caminho): caminho is string => caminho !== undefined);
+    for (const caminho of caminhosDasRegras) {
+      if (!campos.has(caminho)) campos.set(caminho, { caminho, valorExemplo: '' });
+    }
+    const caminhos = new Set([
+      ...(ordemLegadoPorContexto[chaveContexto] ?? []),
+      ...caminhosDasRegras,
+      ...campos.keys(),
+    ]);
+    return Array.from(caminhos).flatMap((caminho) => {
+      const campo = campos.get(caminho);
+      return campo ? [campo] : [];
+    });
+  }, [camposLegadoPorRecurso, chaveContexto, draftConfig, ordemLegadoPorContexto, recursoAtual, sentidoAtual]);
   const exemploTesteAtual = exemplosTeste[chaveContexto] ?? null;
 
   useEffect(() => {
@@ -105,21 +135,6 @@ export function useMappingWorkspace(
           setEstadoConexao('SEM_CONFIG_ATIVA');
           setActiveConfig(CONFIG_VAZIA);
           setDraftConfig(structuredClone(rascunhoPadrao));
-          setResultadoOperacao({
-            acao: 'VALIDAR',
-            sucesso: true,
-            timestamp: new Date().toISOString(),
-            mensagemResumo:
-              'Nenhuma configuração ativa publicada no servidor. Rascunho inicializado com a fixture sintética do P3 — clique em "Salvar mapeamento" para publicar.',
-            erros: [],
-            avisos: [
-              {
-                local: 'API /api/config/ativa (HTTP 404)',
-                motivo: err.message,
-                severidade: 'AVISO',
-              },
-            ],
-          });
           return;
         }
         setEstadoConexao('ERRO_CONSULTA');
@@ -156,20 +171,18 @@ export function useMappingWorkspace(
     [activeConfig, draftConfig]
   );
 
-  const resumoObrigatorios = useMemo(
-    () =>
-      avaliarPendenciasRecurso(
-        draftConfig,
-        recursoAtual,
-        sentidoAtual,
-        catalogoFhir[recursoAtual] ?? []
-      ),
-    [draftConfig, recursoAtual, sentidoAtual, catalogoFhir]
-  );
-
   const registrarMoldeLegado = useCallback(
     (campos: CampoLegado[], objetoBruto: Record<string, unknown>) => {
-      setCamposLegadoPorRecurso((prev) => ({ ...prev, [recursoAtual]: campos }));
+      setCamposLegadoPorRecurso((prev) => {
+        const importados = new Map(campos.map((campo) => [campo.caminho, campo]));
+        const existentes = (prev[recursoAtual] ?? []).flatMap((campo) => {
+          const importado = importados.get(campo.caminho);
+          if (!importado) return campo.manual ? [campo] : [];
+          importados.delete(campo.caminho);
+          return [{ ...importado, manual: campo.manual }];
+        });
+        return { ...prev, [recursoAtual]: [...existentes, ...importados.values()] };
+      });
       setExemplosTeste((prev) => ({
         ...prev,
         [`${recursoAtual}:LEGADO_PARA_FHIR`]: objetoBruto,
@@ -188,6 +201,39 @@ export function useMappingWorkspace(
     [recursoAtual]
   );
 
+  const adicionarCampoLegado = (campo: CampoLegado): ResultadoAcaoLocal => {
+    const caminho = campo.caminho.trim();
+    const analise = analisarCaminhoDestino(caminho);
+    if (!analise.ok) return { ok: false, erro: analise.erro ?? 'Caminho inválido.' };
+    if (camposLegadoAtuais.some((item) => item.caminho === caminho)) {
+      return { ok: false, erro: 'Já existe um campo legado com esse caminho.' };
+    }
+
+    setCamposLegadoPorRecurso((prev) => ({
+      ...prev,
+      [recursoAtual]: [
+        ...(prev[recursoAtual] ?? []),
+        { ...campo, caminho, caminhoJsonPath: `$.${caminho}`, manual: true },
+      ],
+    }));
+    return { ok: true };
+  };
+
+  const moverCampoLegado = (caminho: string, caminhoVizinho: string) => {
+    const campos = trocarPosicaoDosCampos(camposLegadoAtuais, caminho, caminhoVizinho);
+    if (campos === camposLegadoAtuais) return;
+    const ordem = campos.map((campo) => campo.caminho);
+    const lista = sentidoAtual === 'LEGADO_PARA_FHIR' ? 'toFHIR' : 'toLegado';
+
+    setOrdemLegadoPorContexto((prev) => ({ ...prev, [chaveContexto]: ordem }));
+    setDraftConfig((prev) => ({
+      ...prev,
+      mapeamentos: prev.mapeamentos.map((mapeamento) => mapeamento.recurso === recursoAtual
+        ? { ...mapeamento, [lista]: ordenarRegrasPelosCampos(mapeamento[lista], sentidoAtual, ordem) }
+        : mapeamento),
+    }));
+  };
+
   /**
    * Seção 6 do guia: mantém as alterações do rascunho ao trocar de recurso ou direção.
    * Caso o usuário deseje descartar explicitamente ao trocar, o diálogo de descarte continua disponível.
@@ -196,9 +242,16 @@ export function useMappingWorkspace(
     (novoRecurso: RecursoFhir) => {
       if (novoRecurso === recursoAtual) return;
       setRecursoAtual(novoRecurso);
+      setResultadoOperacao((anterior) => anterior?.contexto ? null : anterior);
     },
     [recursoAtual]
   );
+
+  const selecionarSentido = (novoSentido: SentidoTipo) => {
+    if (novoSentido === sentidoAtual) return;
+    setSentidoAtual(novoSentido);
+    setResultadoOperacao((anterior) => anterior?.contexto ? null : anterior);
+  };
 
   const solicitarTrocaRecurso = useCallback(
     (novoRecurso: RecursoFhir, exigirConfirmacaoSeSujo = false) => {
@@ -215,6 +268,7 @@ export function useMappingWorkspace(
   const confirmarTrocaDescartandoRascunho = useCallback(() => {
     if (!recursoPendenteTroca) return;
     setDraftConfig(structuredClone(activeConfig));
+    setOrdemLegadoPorContexto({});
     setRecursoAtual(recursoPendenteTroca);
     setRecursoPendenteTroca(null);
     setResultadoOperacao(null);
@@ -353,6 +407,13 @@ export function useMappingWorkspace(
           const idx = lista.findIndex((r) => r.caminhoDestino === alvoBusca);
           if (idx >= 0) lista[idx] = regraAlvo;
           else lista.push(regraAlvo);
+          const ordem = sentido === sentidoAtual
+            ? camposLegadoAtuais.map((campo) => campo.caminho)
+            : ordemLegadoPorContexto[`${recursoAtual}:${sentido}`];
+          if (ordem) {
+            const chaveLista = sentido === 'LEGADO_PARA_FHIR' ? 'toFHIR' : 'toLegado';
+            map[chaveLista] = ordenarRegrasPelosCampos(lista, sentido, ordem);
+          }
         };
 
         if (params.tabela) upsertDominio(params.tabela);
@@ -396,7 +457,7 @@ export function useMappingWorkspace(
 
       return { ok: true };
     },
-    [draftConfig.mapeamentos, recursoAtual, sentidoAtual]
+    [camposLegadoAtuais, draftConfig.mapeamentos, ordemLegadoPorContexto, recursoAtual, sentidoAtual]
   );
 
   const removerConexao = useCallback(
@@ -416,26 +477,20 @@ export function useMappingWorkspace(
     [recursoAtual, sentidoAtual]
   );
 
-  const renomearDominio = useCallback(
-    (nomeAntigo: string, nomeNovo: string): ResultadoAcaoLocal => {
-      const novoLimpo = nomeNovo.trim();
-      if (!novoLimpo) {
-        return { ok: false, erro: 'O novo nome do domínio não pode ser vazio.' };
-      }
-      if (
-        novoLimpo !== nomeAntigo &&
-        draftConfig.dominios.some((d) => d.nome === novoLimpo)
-      ) {
-        return {
-          ok: false,
-          erro: `Já existe um domínio com o nome "${novoLimpo}".`,
-        };
-      }
-      setDraftConfig((prev) => renomearDominioNaConfig(prev, nomeAntigo, novoLimpo).configAtualizada);
-      return { ok: true };
-    },
-    [draftConfig.dominios]
-  );
+  const salvarDominio = (tabela: DominioValores, nomeAnterior?: string): ResultadoAcaoLocal => {
+    if (tabela.nome !== nomeAnterior && draftConfig.dominios.some((d) => d.nome === tabela.nome)) {
+      return { ok: false, erro: `Já existe um domínio com o nome "${tabela.nome}".` };
+    }
+
+    setDraftConfig((prev) => {
+      if (!nomeAnterior) return { ...prev, dominios: [...prev.dominios, tabela] };
+      const next = nomeAnterior === tabela.nome
+        ? prev
+        : renomearDominioNaConfig(prev, nomeAnterior, tabela.nome).configAtualizada;
+      return { ...next, dominios: next.dominios.map((d) => d.nome === tabela.nome ? tabela : d) };
+    });
+    return { ok: true };
+  };
 
   const excluirDominio = useCallback(
     (nomeDominio: string): ResultadoAcaoLocal => {
@@ -460,6 +515,7 @@ export function useMappingWorkspace(
 
   const descartarRascunho = useCallback(() => {
     setDraftConfig(structuredClone(activeConfig));
+    setOrdemLegadoPorContexto({});
     setResultadoOperacao(null);
   }, [activeConfig]);
 
@@ -488,6 +544,7 @@ export function useMappingWorkspace(
           );
           setActiveConfig(structuredClone(confirmada));
           setDraftConfig(structuredClone(confirmada));
+          setOrdemLegadoPorContexto({});
           setEstadoConexao('SINCRONIZADO');
         }
         setResultadoOperacao({
@@ -520,6 +577,7 @@ export function useMappingWorkspace(
   const carregarImportadaNoRascunho = useCallback(
     (config: MapeamentoConfig, avisos: ErroValidacao[]) => {
       setDraftConfig(structuredClone(serializarConfigParaContrato(config)));
+      setOrdemLegadoPorContexto({});
       setResultadoOperacao({
         acao: 'IMPORTAR',
         sucesso: true,
@@ -532,6 +590,60 @@ export function useMappingWorkspace(
     },
     []
   );
+
+  const carregarExemploObservation = () => {
+    const exemplo = structuredClone(MAPEAMENTO_OBSERVATION_GUIA);
+    const dominios = [...draftConfig.dominios];
+    const nomes = new Map<string, string>();
+
+    for (const tabela of exemplo.dominios) {
+      const original = tabela.nome;
+      let nome = original;
+      let sufixo = 1;
+      let existente = dominios.find((dominio) => dominio.nome === nome);
+      const pares = Object.entries(tabela.equivalencia);
+      while (existente) {
+        const equivalencia = existente.equivalencia;
+        if (pares.length === Object.keys(equivalencia).length
+          && pares.every(([chave, valor]) => equivalencia[chave] === valor)) break;
+        nome = `${original}_guia${sufixo === 1 ? '' : sufixo}`;
+        sufixo++;
+        existente = dominios.find((dominio) => dominio.nome === nome);
+      }
+      if (!existente) dominios.push({ ...tabela, nome });
+      nomes.set(original, nome);
+    }
+
+    const observation = exemplo.mapeamentos[0]!;
+    for (const regra of [...observation.toFHIR, ...observation.toLegado]) {
+      if (regra.tipoConversao === 'DOMINIO') {
+        regra.parametroConversao = nomes.get(regra.parametroConversao)!;
+      }
+    }
+    const mapeamentos = [...draftConfig.mapeamentos];
+    const indice = mapeamentos.findIndex(({ recurso }) => recurso === 'Observation');
+    if (indice < 0) mapeamentos.push(observation);
+    else mapeamentos[indice] = observation;
+
+    setDraftConfig({ mapeamentos, dominios });
+    setOrdemLegadoPorContexto((prev) => ({
+      ...prev, 'Observation:LEGADO_PARA_FHIR': undefined, 'Observation:FHIR_PARA_LEGADO': undefined,
+    }));
+    setCamposLegadoPorRecurso((prev) => {
+      const campos = new Map((prev.Observation ?? []).map((campo) => [campo.caminho, campo]));
+      for (const campo of extrairCamposSimples(OBSERVATION_LEGADO_GUIA)) {
+        campos.set(campo.caminho, { ...campo, manual: campos.get(campo.caminho)?.manual });
+      }
+      return { ...prev, Observation: [...campos.values()] };
+    });
+    setExemplosTeste((prev) => ({
+      ...prev,
+      'Observation:LEGADO_PARA_FHIR': OBSERVATION_LEGADO_GUIA,
+      'Observation:FHIR_PARA_LEGADO': OBSERVATION_FHIR_GUIA,
+    }));
+    navegarParaContexto('Observation', 'LEGADO_PARA_FHIR');
+    setResultadoOperacao((anterior) => anterior?.contexto ? null : anterior);
+  };
 
   const registrarErroImportacao = useCallback(
     (erros: ErroValidacao[], avisos: ErroValidacao[]) => {
@@ -549,33 +661,35 @@ export function useMappingWorkspace(
   );
 
   const validarMapeamento = useCallback(async () => {
+    const resumoLocal = avaliarPendenciasRecurso(draftConfig, recursoAtual, sentidoAtual, catalogoFhir[recursoAtual].requisitos);
+    const pendencias = resumoLocal.avisosUx.map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }));
     setCarregando(true);
     try {
       const canonica = serializarConfigParaContrato(draftConfig);
       const res = await gateway.validarConfiguracao(canonica);
-      const resumoLocal = avaliarPendenciasRecurso(
-        canonica,
-        recursoAtual,
-        sentidoAtual,
-        catalogoFhir[recursoAtual] ?? []
-      );
       const chavesVistas = new Set(res.erros.map((e) => `${e.local}|${e.motivo}`));
-      const errosLocaisExtras = resumoLocal.errosUx.filter(
+      const errosLocaisExtras = [...resumoLocal.errosUx, ...pendencias].filter(
         (e) => !chavesVistas.has(`${e.local}|${e.motivo}`)
       );
       const errosCombinados = [...res.erros, ...errosLocaisExtras];
       setResultadoOperacao({
         ...res,
+        contexto: chaveContexto,
         sucesso: res.sucesso && errosCombinados.length === 0,
+        mensagemResumo: res.sucesso && errosCombinados.length > 0
+          ? 'A validação encontrou pendências no mapeamento.'
+          : res.mensagemResumo,
         erros: errosCombinados,
       });
     } catch {
       setResultadoOperacao({
         acao: 'VALIDAR',
+        contexto: chaveContexto,
         sucesso: false,
         timestamp: new Date().toISOString(),
         mensagemResumo: 'Falha ao validar a configuração.',
         erros: [
+          ...pendencias,
           {
             local: 'API (/api/config/validar)',
             motivo: 'Servidor indisponível ou erro de rede.',
@@ -587,12 +701,13 @@ export function useMappingWorkspace(
     } finally {
       setCarregando(false);
     }
-  }, [catalogoFhir, draftConfig, gateway, recursoAtual, sentidoAtual]);
+  }, [catalogoFhir, chaveContexto, draftConfig, gateway, recursoAtual, sentidoAtual]);
 
   const testarMapeamento = useCallback(async () => {
     if (!exemploTesteAtual) {
       setResultadoOperacao({
         acao: 'TESTAR',
+        contexto: chaveContexto,
         sucesso: false,
         timestamp: new Date().toISOString(),
         mensagemResumo: `Nenhum JSON de exemplo carregado para ${recursoAtual} (${sentidoAtual}).`,
@@ -618,7 +733,7 @@ export function useMappingWorkspace(
         sentido: sentidoAtual,
         exemploJson: exemploTesteAtual,
       });
-      setResultadoOperacao(res);
+      setResultadoOperacao({ ...res, contexto: chaveContexto });
     } catch {
       setResultadoOperacao({
         acao: 'TESTAR',
@@ -637,12 +752,31 @@ export function useMappingWorkspace(
     } finally {
       setCarregando(false);
     }
-  }, [draftConfig, exemploTesteAtual, gateway, recursoAtual, sentidoAtual]);
+  }, [chaveContexto, draftConfig, exemploTesteAtual, gateway, recursoAtual, sentidoAtual]);
 
   const salvarMapeamento = useCallback(async () => {
     setCarregando(true);
     try {
       const canonica = serializarConfigParaContrato(draftConfig);
+      const recursosComSaidaFhir = new Set(
+        canonica.mapeamentos.filter((mapeamento) => mapeamento.toFHIR.length > 0).map(({ recurso }) => recurso)
+      );
+      if (sentidoAtual === 'LEGADO_PARA_FHIR') recursosComSaidaFhir.add(recursoAtual);
+      const pendencias = [...recursosComSaidaFhir].flatMap((recurso) =>
+        avaliarPendenciasRecurso(canonica, recurso, 'LEGADO_PARA_FHIR', catalogoFhir[recurso].requisitos).avisosUx
+          .map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }))
+      );
+      if (pendencias.length > 0) {
+        setResultadoOperacao({
+          acao: 'SALVAR',
+          sucesso: false,
+          timestamp: new Date().toISOString(),
+          mensagemResumo: 'Mapeie os campos obrigatórios antes de salvar.',
+          erros: pendencias,
+          avisos: [],
+        });
+        return;
+      }
       const res = await gateway.salvarConfiguracao(canonica);
       if (res.sucesso) {
         const confirmada = serializarConfigParaContrato(
@@ -672,7 +806,7 @@ export function useMappingWorkspace(
     } finally {
       setCarregando(false);
     }
-  }, [draftConfig, gateway]);
+  }, [catalogoFhir, draftConfig, gateway, recursoAtual, sentidoAtual]);
 
   return {
     activeConfig,
@@ -680,16 +814,20 @@ export function useMappingWorkspace(
     estadoConexao,
     recursoAtual,
     sentidoAtual,
-    setSentidoAtual,
+    selecionarSentido,
     recursoPendenteTroca,
     camposLegadoAtuais,
     exemploTesteAtual,
-    resultadoOperacao,
+    resultadoOperacao: !resultadoOperacao?.contexto || resultadoOperacao.contexto === chaveContexto
+      ? resultadoOperacao
+      : null,
+    fecharResultado: () => setResultadoOperacao(null),
     carregando,
     isDirty,
-    resumoObrigatorios,
     registrarMoldeLegado,
     registrarExemploFhirTeste,
+    adicionarCampoLegado,
+    moverCampoLegado,
     selecionarRecursoPreservandoRascunho,
     solicitarTrocaRecurso,
     confirmarTrocaDescartandoRascunho,
@@ -697,11 +835,12 @@ export function useMappingWorkspace(
     navegarParaContexto,
     salvarRegraNoRascunho,
     removerConexao,
-    renomearDominio,
+    salvarDominio,
     excluirDominio,
     descartarRascunho,
     importarEAtivarConfiguracao,
     carregarImportadaNoRascunho,
+    carregarExemploObservation,
     registrarErroImportacao,
     validarMapeamento,
     testarMapeamento,
