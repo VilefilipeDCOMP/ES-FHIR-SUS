@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import fixtureMvp from '../../../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json?raw';
 import { FHIR_CATALOG } from '../data/fhirCatalog';
 import {
   CONFIG_INICIAL_SINTETICA,
@@ -16,6 +17,7 @@ import {
 } from '../utils/jsonIngest';
 import {
   avaliarPendenciasRecurso,
+  caminhoFhirAtendeRequisito,
   criarTabelaInversa,
   detectarChavesDuplicadas,
   listarReferenciasDominio,
@@ -30,7 +32,7 @@ afterEach(() => {
 });
 
 describe('1. Validação estrutural e semântica (ConfigValidator / CT-03 — RF011/RF012/RF013)', () => {
-  it('rejeita payloads malformados, tipos incompatíveis (TRANSFORMACAO/EXPRESSAO) e conflitos de destino', () => {
+  it('rejeita payloads malformados, tipos desconhecidos e conflitos de destino', () => {
     const casos: Array<{ nome: string; payload: unknown }> = [
       {
         nome: 'recurso inexistente ("Invented")',
@@ -93,7 +95,7 @@ describe('1. Validação estrutural e semântica (ConfigValidator / CT-03 — RF
         },
       },
       {
-        nome: 'tipoConversao TRANSFORMACAO fora do recorte P3',
+        nome: 'tipoConversao desconhecido',
         payload: {
           mapeamentos: [
             {
@@ -103,7 +105,7 @@ describe('1. Validação estrutural e semântica (ConfigValidator / CT-03 — RF
                 {
                   caminhoOrigem: '$.dataNasc',
                   caminhoDestino: 'birthDate',
-                  tipoConversao: 'TRANSFORMACAO',
+                  tipoConversao: 'FUNCAO',
                   parametroConversao: 'yyyy-MM-dd',
                   obrigatorio: true,
                 },
@@ -168,6 +170,34 @@ describe('1. Validação estrutural e semântica (ConfigValidator / CT-03 — RF
 });
 
 describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3)', () => {
+  it('valida os oito recursos da fixture do MVP e preserva regras avançadas e condições', () => {
+    const original = JSON.parse(fixtureMvp) as MapeamentoConfig;
+    const validacao = validarConfiguracaoDesconhecida(original, FHIR_CATALOG);
+    expect(validacao.ok).toBe(true);
+    expect(validacao.avisos).toEqual([]);
+    expect(validacao.config).toEqual(original);
+    expect(validacao.config?.mapeamentos).toHaveLength(8);
+    for (const { recurso } of original.mapeamentos) {
+      const resumo = avaliarPendenciasRecurso(original, recurso, 'LEGADO_PARA_FHIR');
+      expect(resumo.total).toBeGreaterThan(0);
+      expect(resumo.pendentes, recurso).toEqual([]);
+    }
+  });
+
+  it('distingue subcaminhos válidos, itens de lista e campos com nomes parecidos', () => {
+    expect(caminhoFhirAtendeRequisito('subject.reference', { caminhosAceitos: ['subject'] })).toBe(true);
+    expect(caminhoFhirAtendeRequisito('identifier[0].value', { caminhosAceitos: ['identifier'] })).toBe(true);
+    expect(caminhoFhirAtendeRequisito('subjectText.reference', { caminhosAceitos: ['subject'] })).toBe(false);
+    expect(caminhoFhirAtendeRequisito('subject[*].reference', { caminhosAceitos: ['subject'] })).toBe(false);
+
+    const codigo = FHIR_CATALOG.Observation.requisitos.find(({ caminhosAceitos }) =>
+      caminhosAceitos.includes('code.coding[0].code')
+    )!;
+    expect(caminhoFhirAtendeRequisito('code.coding[1].code', codigo)).toBe(true);
+    expect(caminhoFhirAtendeRequisito('code.coding[0].system', codigo)).toBe(false);
+    expect(caminhoFhirAtendeRequisito('code', codigo)).toBe(true);
+  });
+
   it('Observation.code é satisfeito por code.text sem exigir code.coding[0].code', () => {
     const cfg: MapeamentoConfig = {
       mapeamentos: [
@@ -175,6 +205,19 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
           recurso: 'Observation',
           toLegado: [],
           toFHIR: [
+            {
+              caminhoDestino: 'resourceType',
+              tipoConversao: 'CONSTANTE',
+              parametroConversao: 'Observation',
+              obrigatorio: true,
+            },
+            {
+              caminhoOrigem: '$.resultado',
+              caminhoDestino: 'valueQuantity.value',
+              tipoConversao: 'EXPRESSAO',
+              parametroConversao: '$valor',
+              obrigatorio: true,
+            },
             {
               caminhoOrigem: '$.situacao',
               caminhoDestino: 'status',
@@ -198,8 +241,7 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
     const resumo = avaliarPendenciasRecurso(
       cfg,
       'Observation',
-      'LEGADO_PARA_FHIR',
-      FHIR_CATALOG.Observation
+      'LEGADO_PARA_FHIR'
     );
     expect(resumo.pendentes).toHaveLength(0);
     expect(resumo.mapeados).toBe(resumo.total);

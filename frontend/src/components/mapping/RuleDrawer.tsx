@@ -1,9 +1,12 @@
 import type React from 'react';
 import { useState } from 'react';
+import { ROTULOS_CONVERSAO } from './conversionLabels';
+import { temConversaoAvancada } from '../../types/domain';
 import type {
   DominioValores,
   MapeamentoConfig,
   RegraCampo,
+  RegraEditavel,
   SentidoTipo,
   TipoConversao,
 } from '../../types/domain';
@@ -15,6 +18,7 @@ import {
 
 interface Props {
   regra: RegraCampo;
+  somenteConstante?: boolean;
   sentido: SentidoTipo;
   configRascunho: MapeamentoConfig;
   tabelaAtual?: DominioValores;
@@ -26,12 +30,34 @@ interface Props {
     aplicarInversa: boolean;
   }) => ResultadoAcaoLocal;
   onExcluirDominio?: (nomeDominio: string) => ResultadoAcaoLocal;
-  onRemover: () => void;
+  onRemover?: () => void;
   onCancelar: () => void;
 }
 
-export const RuleDrawer: React.FC<Props> = ({
+export function RuleDrawer(props: Props) {
+  const { regra, onRemover, onCancelar } = props;
+  if (temConversaoAvancada(regra) || regra.condicaoObrigatoriedade) {
+    return (
+      <aside aria-label="Regra avançada"
+        className="fixed inset-y-0 right-0 z-40 w-full max-w-lg space-y-4 overflow-y-auto border-l border-slate-200 bg-white p-5 shadow-lg">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-bold">{ROTULOS_CONVERSAO[regra.tipoConversao]}</h2>
+          <button type="button" className="mapping-button" onClick={onCancelar}>Fechar</button>
+        </div>
+        <p className="text-sm text-slate-700">Esta regra é mantida na configuração e pode ser consultada na aba Prévia do mapeamento.</p>
+        <pre className="overflow-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-3 text-sm">
+          <code>{JSON.stringify(regra, null, 2)}</code>
+        </pre>
+        {onRemover && <button type="button" className="mapping-button" onClick={onRemover}>Remover regra</button>}
+      </aside>
+    );
+  }
+  return <RegraEditavelDrawer {...props} regra={regra} />;
+}
+
+const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditavel }> = ({
   regra,
+  somenteConstante = false,
   sentido,
   configRascunho,
   tabelaAtual,
@@ -227,57 +253,75 @@ export const RuleDrawer: React.FC<Props> = ({
   return (
     <aside
       aria-label="Regras de transformação"
-      className="fixed inset-y-0 right-0 w-full max-w-md bg-white shadow-2xl border-l z-40 flex flex-col"
+      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-lg flex-col border-l border-slate-200 bg-white shadow-[-8px_0_24px_#0f172a12]"
     >
-      <div className="p-4 border-b flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">Regras de transformação</h2>
-          <p className="text-xs font-mono text-slate-500 mt-0.5">
+      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 p-4 sm:px-5">
+        <div className="min-w-0">
+          <h2 className="text-lg font-bold text-slate-900">Regras de transformação</h2>
+          <p className="mt-2 flex flex-wrap items-baseline gap-1.5 text-sm">
+            <code>
             {tipoConversao === 'CONSTANTE'
               ? `"${valorConstante || '...'}"`
-              : caminhoOrigem || '(sem origem)'}{' '}
-            → {caminhoDestino || '(sem destino)'}
+              : caminhoOrigem || '(sem origem)'}
+            </code>
+            <span className="text-slate-400">→</span>
+            <code className="font-semibold">{caminhoDestino || '(sem destino)'}</code>
           </p>
         </div>
-        <button type="button" onClick={onCancelar} className="text-xs text-slate-500">
-          Fechar
+        <button type="button" onClick={onCancelar} className="mapping-button mapping-button-ghost shrink-0">
+          <span aria-hidden="true" className="text-lg leading-none">×</span> Fechar
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-5 text-sm">
-        <fieldset className="space-y-2">
-          <legend className="font-medium text-slate-800">Tipo de conversão (`tipoConversao`)</legend>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 pb-6 text-sm sm:px-5">
+        {!somenteConstante && <fieldset className="space-y-2">
+          <legend className="mb-2 text-base font-semibold text-slate-900">Como preencher o destino</legend>
 
-          <label className="flex items-center gap-2 p-2.5 border rounded cursor-pointer">
+          <label className="mapping-rule-option">
             <input
               type="radio"
               name="tipoRegra"
+              aria-label={ROTULOS_CONVERSAO.DIRETA}
+              aria-describedby="regra-direta-ajuda"
+              className="mt-1 size-4 shrink-0 accent-blue-700"
               checked={tipoConversao === 'DIRETA'}
               onChange={() => {
                 setErroLocal(null);
                 setTipoConversao('DIRETA');
               }}
             />
-            <span>Direta (DIRETA / COPIAR)</span>
+            <span>
+              <span className="block font-semibold text-slate-900">{ROTULOS_CONVERSAO.DIRETA}</span>
+              <span id="regra-direta-ajuda" className="mapping-help block">Copia o valor e preserva o tipo original.</span>
+            </span>
           </label>
 
-          <label className="flex items-center gap-2 p-2.5 border rounded cursor-pointer">
+          <label className="mapping-rule-option">
             <input
               type="radio"
               name="tipoRegra"
+              aria-label={ROTULOS_CONVERSAO.DOMINIO}
+              aria-describedby="regra-dominio-ajuda"
+              className="mt-1 size-4 shrink-0 accent-blue-700"
               checked={tipoConversao === 'DOMINIO'}
               onChange={() => {
                 setErroLocal(null);
                 setTipoConversao('DOMINIO');
               }}
             />
-            <span>Tabela de códigos (DOMINIO / TABELA)</span>
+            <span>
+              <span className="block font-semibold text-slate-900">{ROTULOS_CONVERSAO.DOMINIO}</span>
+              <span id="regra-dominio-ajuda" className="mapping-help block">Converte códigos usando uma tabela de domínio.</span>
+            </span>
           </label>
 
-          <label className="flex items-center gap-2 p-2.5 border rounded cursor-pointer">
+          <label className="mapping-rule-option">
             <input
               type="radio"
               name="tipoRegra"
+              aria-label={ROTULOS_CONVERSAO.CONSTANTE}
+              aria-describedby="regra-constante-ajuda"
+              className="mt-1 size-4 shrink-0 accent-blue-700"
               checked={tipoConversao === 'CONSTANTE'}
               onChange={() => {
                 setErroLocal(null);
@@ -285,114 +329,127 @@ export const RuleDrawer: React.FC<Props> = ({
                 setAplicarInversa(false);
               }}
             />
-            <span>Constante literal (CONSTANTE)</span>
-          </label>
-
-          <label className="flex items-center justify-between p-2.5 border rounded bg-slate-50 text-slate-400 cursor-not-allowed">
-            <span className="flex items-center gap-2">
-              <input type="radio" disabled />
-              Formato de data (TRANSFORMACAO)
-            </span>
-            <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded bg-slate-200 text-slate-600">
-              planejado
+            <span>
+              <span className="block font-semibold text-slate-900">{ROTULOS_CONVERSAO.CONSTANTE}</span>
+              <span id="regra-constante-ajuda" className="mapping-help block">Grava sempre o mesmo texto no destino.</span>
             </span>
           </label>
 
-          <label className="flex items-center justify-between p-2.5 border rounded bg-slate-50 text-slate-400 cursor-not-allowed">
-            <span className="flex items-center gap-2">
-              <input type="radio" disabled />
-              Expressão condicional (EXPRESSAO)
+          <label className="mapping-rule-option">
+            <input type="radio" disabled className="mt-1 size-4 shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-slate-800">{ROTULOS_CONVERSAO.TRANSFORMACAO} <code>TRANSFORMACAO</code></span>
+              <span className="mapping-help block">Converte decimais, extrai dígitos ou formata datas pelo catálogo.</span>
             </span>
-            <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded bg-slate-200 text-slate-600">
-              planejado
-            </span>
+            <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[13px] font-semibold text-slate-700">Planejado</span>
           </label>
-        </fieldset>
 
-        <div className="space-y-3 border-t pt-4">
+          <label className="mapping-rule-option">
+            <input type="radio" disabled className="mt-1 size-4 shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-slate-800">{ROTULOS_CONVERSAO.EXPRESSAO} <code>EXPRESSAO</code></span>
+              <span className="mapping-help block">Combina campos, filtra listas ou calcula valores com JSONata.</span>
+            </span>
+            <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[13px] font-semibold text-slate-700">Planejado</span>
+          </label>
+        </fieldset>}
+
+        <section aria-labelledby="regra-caminhos" className="space-y-5">
+          <h3 id="regra-caminhos" className="text-base font-semibold text-slate-900">Caminhos e obrigatoriedade</h3>
           {tipoConversao !== 'CONSTANTE' && (
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Caminho de origem (`caminhoOrigem` — subconjunto JSONPath)
+              <label htmlFor="regra-origem" className="mb-1.5 block font-semibold text-slate-900">
+                Caminho de origem <code>caminhoOrigem</code>
               </label>
               <input
                 type="text"
+                id="regra-origem"
                 aria-label="Caminho de origem"
+                aria-describedby="regra-origem-ajuda"
                 value={caminhoOrigem}
                 onChange={(e) => {
                   setErroLocal(null);
                   setCaminhoOrigem(e.target.value);
                 }}
                 placeholder={exemploOrigemPlaceholder}
-                className="w-full px-2.5 py-1.5 border rounded text-xs font-mono"
+                className="mapping-control w-full font-mono text-[13.5px]"
               />
-              <p className="text-[11px] text-slate-500 mt-1">
-                Inicie com <code>$</code> (ex.: <code>{exemploOrigemPlaceholder}</code>). Índices começam em 0; filtros e curingas não são suportados.
+              <p id="regra-origem-ajuda" className="mapping-help mt-1.5">
+                Use JSONPath simples, começando com <code>$</code>, como <code>{exemploOrigemPlaceholder}</code>. Os índices começam em zero.
               </p>
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Caminho de destino (`caminhoDestino` — Dot Notation)
+            <label htmlFor="regra-destino" className="mb-1.5 block font-semibold text-slate-900">
+              Caminho de destino <code>caminhoDestino</code>
             </label>
             <input
               type="text"
+              id="regra-destino"
               aria-label="Caminho de destino"
+              aria-describedby="regra-destino-ajuda"
+              readOnly={somenteConstante}
               value={caminhoDestino}
               onChange={(e) => {
                 setErroLocal(null);
                 setCaminhoDestino(e.target.value);
               }}
               placeholder={exemploDestinoPlaceholder}
-              className="w-full px-2.5 py-1.5 border rounded text-xs font-mono"
+              className="mapping-control w-full font-mono text-[13.5px] read-only:bg-slate-50"
             />
-            <p className="text-[11px] text-slate-500 mt-1">
-              Use Dot Notation sem <code>$</code> (ex.: <code>{exemploDestinoPlaceholder}</code>). Preencha índices sem lacunas.
+            <p id="regra-destino-ajuda" className="mapping-help mt-1.5">
+              Use Dot Notation sem <code>$</code>, como <code>{exemploDestinoPlaceholder}</code>. Preencha índices consecutivos.
             </p>
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-slate-800 font-medium pt-1">
+          <label className="flex items-start gap-2 font-semibold text-slate-900">
             <input
               type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-blue-700"
               aria-label="Campo obrigatório na conversão"
               checked={obrigatorio}
               onChange={(e) => setObrigatorio(e.target.checked)}
             />
-            <span>Campo obrigatório na conversão (`obrigatorio`)</span>
+            <span>Campo obrigatório na conversão <code>obrigatorio</code></span>
           </label>
-        </div>
+        </section>
 
         {tipoConversao === 'CONSTANTE' && (
-          <div className="space-y-2 border-t pt-4">
-            <label className="block text-xs font-medium text-slate-700">
-              Valor constante (`parametroConversao` — enviado sempre como texto)
+          <div className="space-y-2">
+            <label htmlFor="regra-valor-constante" className="block font-semibold text-slate-900">
+              Valor constante <code>parametroConversao</code>
             </label>
             <input
               type="text"
+              id="regra-valor-constante"
               aria-label="Valor constante"
+              aria-describedby="regra-constante-valor-ajuda"
+              autoFocus={somenteConstante}
               value={valorConstante}
               onChange={(e) => {
                 setErroLocal(null);
                 setValorConstante(e.target.value);
               }}
               placeholder="CLINICA_DEMO ou 001"
-              className="w-full px-2.5 py-1.5 border rounded text-xs font-mono"
+              className="mapping-control w-full font-mono text-[13.5px]"
             />
-            <p className="text-[11px] text-slate-500">
-              Zeros à esquerda (ex.: <code>"001"</code>) são preservados como string literal. O campo <code>caminhoOrigem</code> é omitido do JSON.
+            <p id="regra-constante-valor-ajuda" className="mapping-help">
+              O valor é gravado como texto. Por exemplo, <code>"001"</code> mantém os zeros à esquerda.
             </p>
           </div>
         )}
 
         {tipoConversao === 'DOMINIO' && (
-          <div className="space-y-3 border-t pt-4">
+          <section aria-labelledby="regra-tabela" className="space-y-4">
+            <h3 id="regra-tabela" className="text-base font-semibold text-slate-900">Tabela de domínio</h3>
             {configRascunho.dominios.length > 0 && (
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="regra-dominio" className="mb-1.5 block font-semibold text-slate-900">
                   Selecionar domínio existente no rascunho
                 </label>
                 <select
+                  id="regra-dominio"
                   aria-label="Selecionar domínio existente"
                   value={
                     dominioOriginalNome &&
@@ -401,7 +458,7 @@ export const RuleDrawer: React.FC<Props> = ({
                       : '__NOVO__'
                   }
                   onChange={(e) => carregarDominioExistente(e.target.value)}
-                  className="w-full px-2.5 py-1.5 border rounded text-xs bg-white"
+                  className="mapping-control w-full"
                 >
                   <option value="__NOVO__">+ Criar nova tabela de domínio</option>
                   {configRascunho.dominios.map((dom) => {
@@ -420,15 +477,15 @@ export const RuleDrawer: React.FC<Props> = ({
             )}
 
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-medium text-slate-700">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="regra-nome-tabela" className="block font-semibold text-slate-900">
                   Nome da tabela
                 </label>
                 {dominioOriginalNome && onExcluirDominio && (
                   <button
                     type="button"
                     onClick={handleExcluirDominio}
-                    className="text-[11px] text-red-600 hover:underline"
+                    className="text-[13px] font-semibold text-red-700 hover:underline"
                   >
                     Excluir domínio
                   </button>
@@ -436,13 +493,14 @@ export const RuleDrawer: React.FC<Props> = ({
               </div>
               <input
                 type="text"
+                id="regra-nome-tabela"
                 aria-label="Nome da tabela"
                 value={nomeTabela}
                 onChange={(e) => setNomeTabela(e.target.value)}
-                className="w-full px-2.5 py-1.5 border rounded text-xs font-mono"
+                className="mapping-control w-full font-mono text-[13.5px]"
               />
               {dominioOriginalNome && (
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="mapping-help mt-1.5">
                   Referenciada por <strong>{referenciasDominio.length}</strong> regra(s) no rascunho.
                   {nomeTabela.trim() !== dominioOriginalNome &&
                     ' Ao aplicar, todas as referências nos dois sentidos serão atualizadas.'}
@@ -451,7 +509,7 @@ export const RuleDrawer: React.FC<Props> = ({
             </div>
 
             <div className="space-y-2">
-              <div className="grid grid-cols-3 gap-2 text-[11px] font-semibold text-slate-600">
+              <div className="grid grid-cols-3 gap-2 text-[13px] font-semibold text-slate-900">
                 <span>Valor origem</span>
                 <span>Código destino</span>
                 <span>Rótulo (UI)</span>
@@ -470,7 +528,7 @@ export const RuleDrawer: React.FC<Props> = ({
                       );
                     }}
                     placeholder="EXAME-001"
-                    className="px-2 py-1 border rounded text-xs font-mono"
+                    className="mapping-control w-full font-mono text-[13.5px]"
                   />
                   <input
                     aria-label={`Código destino linha ${idx + 1}`}
@@ -484,7 +542,7 @@ export const RuleDrawer: React.FC<Props> = ({
                       );
                     }}
                     placeholder="LAB-042"
-                    className="px-2 py-1 border rounded text-xs font-mono"
+                    className="mapping-control w-full font-mono text-[13.5px]"
                   />
                   <input
                     aria-label={`Rótulo linha ${idx + 1}`}
@@ -497,7 +555,7 @@ export const RuleDrawer: React.FC<Props> = ({
                       )
                     }
                     placeholder="Opcional"
-                    className="px-2 py-1 border rounded text-xs"
+                    className="mapping-control w-full"
                   />
                 </div>
               ))}
@@ -509,44 +567,45 @@ export const RuleDrawer: React.FC<Props> = ({
                     { id: crypto.randomUUID(), valorLegado: '', codigoFhir: '', rotulo: '' },
                   ])
                 }
-                className="text-xs font-medium text-blue-600 hover:underline"
+                className="mapping-button mapping-button-ghost text-blue-700"
               >
                 + Adicionar linha
               </button>
             </div>
-          </div>
+          </section>
         )}
 
-        <div className="space-y-1 border-t pt-4">
-          <label className="block text-xs font-medium text-slate-700">
+        <div className="space-y-1.5">
+          <label htmlFor="regra-origem-ausente" className="block font-semibold text-slate-900">
             Se o valor de origem não for encontrado
           </label>
           <select
+            id="regra-origem-ausente"
             disabled
             value="REJEITAR"
-            className="w-full px-2.5 py-1.5 border rounded text-xs bg-slate-100 text-slate-600"
+            className="mapping-control w-full bg-slate-100 text-slate-600"
           >
             <option value="REJEITAR">Rejeitar com OperationOutcome</option>
           </select>
         </div>
 
         {tipoConversao !== 'CONSTANTE' && (
-          <label className="flex items-start gap-2 text-xs text-slate-700">
+          <label className="flex items-start gap-2 text-slate-900">
             <input
               type="checkbox"
               checked={aplicarInversa}
               onChange={(e) => setAplicarInversa(e.target.checked)}
-              className="mt-0.5"
+              className="mt-0.5 size-4 shrink-0 accent-blue-700"
             />
             <span>
-              Aplicar inversa automaticamente (cria regra espelhada no sentido oposto; bloqueia
-              colisão N:1)
+              <span className="block font-semibold">Aplicar inversa automaticamente</span>
+              <span className="mapping-help block">Cria a regra no outro sentido quando a inversão é possível.</span>
             </span>
           </label>
         )}
 
         {mensagemInfo && (
-          <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2 rounded">
+          <p role="status" className="rounded-md border border-emerald-200 bg-emerald-50 p-2 text-[13px] text-emerald-800">
             {mensagemInfo}
           </p>
         )}
@@ -554,33 +613,33 @@ export const RuleDrawer: React.FC<Props> = ({
         {erroLocal && (
           <p
             role="alert"
-            className="text-xs text-red-700 bg-red-50 border border-red-200 p-2 rounded"
+            className="rounded-md border border-red-200 bg-red-50 p-2 text-[13px] text-red-800"
           >
             {erroLocal}
           </p>
         )}
       </div>
 
-      <div className="p-4 border-t bg-slate-50 flex items-center justify-between">
-        <button
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white p-3 sm:px-5 sm:py-4">
+        {onRemover && <button
           type="button"
           onClick={onRemover}
-          className="text-xs text-red-600 hover:underline"
+          className="mapping-button mapping-button-ghost text-red-700 hover:bg-red-50"
         >
           Remover conexão
-        </button>
-        <div className="flex gap-2">
+        </button>}
+        <div className="ml-auto flex flex-wrap gap-2">
           <button
             type="button"
             onClick={onCancelar}
-            className="px-3 py-1.5 text-xs border rounded bg-white"
+            className="mapping-button"
           >
             Cancelar
           </button>
           <button
             type="button"
             onClick={handleAplicar}
-            className="px-3 py-1.5 text-xs rounded bg-blue-600 text-white"
+            className="mapping-button mapping-button-primary"
           >
             Aplicar regra
           </button>

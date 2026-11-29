@@ -1,4 +1,4 @@
-import type { MapeamentoConfig } from '../types/domain';
+import { temConversaoAvancada, type MapeamentoConfig } from '../types/domain';
 import type { ErroValidacao } from '../types/ui';
 import { FHIR_CATALOG } from '../data/fhirCatalog';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
@@ -206,7 +206,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
     },
 
     async validarConfiguracao(config) {
-      const res = validarConfiguracaoDesconhecida(config, FHIR_CATALOG);
+      const res = validarConfiguracaoDesconhecida(config);
       return {
         acao: 'VALIDAR',
         sucesso: res.ok,
@@ -281,6 +281,16 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
 
       regras.forEach((regra, idx) => {
         const localRegra = `${recurso}.${listaNome}[${idx}]`;
+
+        if (temConversaoAvancada(regra) || regra.condicaoObrigatoriedade) {
+          erros.push({
+            local: localRegra,
+            motivo: 'O teste desta regra requer o motor Java. A simulação local executa apenas regras básicas sem condição.',
+            severidade: 'ERRO',
+            alvo: { recurso, sentido, indiceRegra: idx, caminhoDestino: regra.caminhoDestino },
+          });
+          return;
+        }
 
         if (regra.tipoConversao === 'CONSTANTE') {
           const valConst = regra.parametroConversao;

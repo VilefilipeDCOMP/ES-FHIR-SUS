@@ -1,13 +1,14 @@
 import type React from 'react';
 import { useRef, useState } from 'react';
-import type { MapeamentoConfig, RecursoFhir } from '../../types/domain';
-import type { CampoFhirSpec, ErroValidacao } from '../../types/ui';
+import type { CatalogoFhir } from '../../data/fhirCatalog';
+import type { MapeamentoConfig } from '../../types/domain';
+import type { ErroValidacao } from '../../types/ui';
 import { importarArquivoConfig } from '../../utils/jsonIngest';
 import { serializarConfigParaContrato } from '../../utils/mappingValidation';
 
 interface Props {
   config: MapeamentoConfig;
-  catalogoFhir: Record<RecursoFhir, CampoFhirSpec[]>;
+  catalogoFhir: CatalogoFhir;
   onImportarEAtivar: (config: MapeamentoConfig) => Promise<void>;
   onCarregarNoRascunho: (config: MapeamentoConfig, avisos: ErroValidacao[]) => void;
   onImportarErro: (erros: ErroValidacao[], avisos: ErroValidacao[]) => void;
@@ -61,7 +62,7 @@ export const JsonPreviewTab: React.FC<Props> = ({
     <div className="bg-white border rounded-lg overflow-hidden">
       <div className="p-3 border-b bg-slate-50 flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-700">
-          Prévia do MapeamentoConfig (JSON/YAML — tipos suportados: DIRETA, DOMINIO e CONSTANTE)
+          Prévia do MapeamentoConfig
         </span>
         <div className="flex flex-wrap items-center gap-2">
           <input

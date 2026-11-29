@@ -61,7 +61,7 @@ export const LoadJsonModal: React.FC<Props> = ({
   const handleUsarExemplo = () => {
     const payload =
       modo === 'EXEMPLO_FHIR_TESTE'
-        ? (EXEMPLOS_FHIR_SINTETICOS[recursoAtual] ?? EXEMPLOS_FHIR_SINTETICOS.ServiceRequest)
+        ? EXEMPLOS_FHIR_SINTETICOS[recursoAtual]
         : EXEMPLO_LEGADO_SINTETICO;
 
     const jsonTexto = JSON.stringify(payload, null, 2);
