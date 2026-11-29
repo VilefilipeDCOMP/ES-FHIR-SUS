@@ -21,11 +21,14 @@ import tools.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import static br.ufs.fhirsus.map.FalhaConversao.Codigo.CAMPO_OBRIGATORIO;
+import static br.ufs.fhirsus.map.FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA;
 import static br.ufs.fhirsus.map.FalhaConversao.Codigo.VALOR_INVALIDO;
 import static br.ufs.fhirsus.map.SentidoConversao.TO_FHIR;
 import static br.ufs.fhirsus.map.SentidoConversao.TO_LEGADO;
@@ -186,6 +189,80 @@ class MapeamentoMvpTest {
         relatorio.falha(entrada, CAMPO_OBRIGATORIO, caminho, falha);
         assertEquals(CAMPO_OBRIGATORIO, falha.getCodigo());
         assertEquals(caminho, falha.getCaminho());
+    }
+
+    @Test
+    void cenariosInvalidosDeConversaoCobremTodosOsRecursosDoMvp() {
+        var recursosCobertos = cenariosInvalidosMvp().stream()
+                .map(CenarioInvalidoConversao::recurso)
+                .collect(toSet());
+
+        assertEquals(ConfigValidator.RECURSOS, recursosCobertos);
+    }
+
+    @ParameterizedTest(name = "Rejeita conversão inválida de {0} [{1}] -> {2}")
+    @MethodSource("casosInvalidosDeConversao")
+    void rejeitaConversaoInvalidaParaCadaRecursoDoMvp(
+            String recurso,
+            SentidoConversao sentido,
+            String caminhoEsperado,
+            FalhaConversao.Codigo codigoEsperado,
+            Consumer<ObjectNode> mutacao) {
+        // Arrange
+        String chaveEntrada = sentido == TO_LEGADO ? "fhir" : "legado";
+        ObjectNode entrada = exemplos.required(recurso).required(chaveEntrada).asObject().deepCopy();
+        mutacao.accept(entrada);
+
+        // Act
+        var falha = assertThrows(FalhaConversao.class,
+                () -> motor.converter(entrada, recurso, sentido, configuracao));
+
+        // Assert
+        relatorio.falha(entrada, codigoEsperado, caminhoEsperado, falha);
+        assertEquals(codigoEsperado, falha.getCodigo());
+        assertEquals(caminhoEsperado, falha.getCaminho());
+    }
+
+    private Stream<Arguments> casosInvalidosDeConversao() {
+        return cenariosInvalidosMvp().stream()
+                .map(c -> Arguments.of(c.recurso(), c.sentido(), c.caminho(), c.codigo(), c.mutacao()));
+    }
+
+    private List<CenarioInvalidoConversao> cenariosInvalidosMvp() {
+        return List.of(
+                new CenarioInvalidoConversao(
+                        "ServiceRequest", TO_LEGADO, "situacaoPedido", CAMPO_OBRIGATORIO,
+                        json -> json.remove("status")),
+                new CenarioInvalidoConversao(
+                        "Patient", TO_LEGADO, "paciente.nome", CAMPO_OBRIGATORIO,
+                        json -> json.remove("name")),
+                new CenarioInvalidoConversao(
+                        "Practitioner", TO_LEGADO, "profissional.nome", CAMPO_OBRIGATORIO,
+                        json -> json.remove("name")),
+                new CenarioInvalidoConversao(
+                        "PractitionerRole", TO_LEGADO, "$.code[0].coding[0].code", CODIGO_SEM_EQUIVALENCIA,
+                        json -> json.withArray("code").get(0).withArray("coding").get(0).asObject().put("code", "invalido")),
+                new CenarioInvalidoConversao(
+                        "Organization", TO_LEGADO, "organizacao.nome", CAMPO_OBRIGATORIO,
+                        json -> json.remove("name")),
+                new CenarioInvalidoConversao(
+                        "DiagnosticReport", TO_LEGADO, "$.status", CODIGO_SEM_EQUIVALENCIA,
+                        json -> json.put("status", "invalido")),
+                new CenarioInvalidoConversao(
+                        "Observation", TO_LEGADO, "codigoExame", CAMPO_OBRIGATORIO,
+                        json -> json.remove("code")),
+                new CenarioInvalidoConversao(
+                        "Specimen", TO_LEGADO, "$.type.coding[0].code", CODIGO_SEM_EQUIVALENCIA,
+                        json -> json.withObject("type").withArray("coding").get(0).asObject().put("code", "DESCONHECIDO"))
+        );
+    }
+
+    private record CenarioInvalidoConversao(
+            String recurso,
+            SentidoConversao sentido,
+            String caminho,
+            FalhaConversao.Codigo codigo,
+            Consumer<ObjectNode> mutacao) {
     }
 
     private ObjectNode observacaoFhirSemResultado(String status) {
