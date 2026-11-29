@@ -126,10 +126,46 @@ jobs:
           java-version: '17'
           cache: maven
 
+      - name: Configurar mirror Maven Central para evitar HTTP 429
+        run: |
+          cat > "$RUNNER_TEMP/maven-settings.xml" << 'XML'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+            <mirrors>
+              <mirror>
+                <id>google-maven-central</id>
+                <name>Google Cloud Storage Maven Central Mirror</name>
+                <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          XML
+
       - name: Compilar e testar com Maven
         id: maven
         working-directory: ${{ matrix.module }}
-        run: mvn --batch-mode --no-transfer-progress verify
+        run: |
+          set -o pipefail
+          mvn_log="$RUNNER_TEMP/mvn-${{ matrix.module }}.log"
+          mvn_flags=(
+            --batch-mode
+            --no-transfer-progress
+            -Daether.connector.http.retryHandler.count=6
+            -Daether.connector.http.retryHandler.interval=5000
+          )
+
+          if mvn --settings "$RUNNER_TEMP/maven-settings.xml" "${mvn_flags[@]}" verify 2>&1 | tee "$mvn_log"; then
+            exit 0
+          fi
+
+          if grep -Eq 'Could not transfer artifact|Could not find artifact|Non-resolvable parent POM' "$mvn_log"; then
+            echo "::warning::Falha ao baixar artefatos pelo mirror GCS; tentando Maven Central com concorrência reduzida."
+            mvn "${mvn_flags[@]}" -Dmaven.artifact.threads=2 verify
+          else
+            exit 1
+          fi
 
       - name: Publicar resumo e validar contagem de testes
         if: always()
