@@ -47,6 +47,48 @@ class ConfigControllerTest {
                 .andExpect(jsonPath("$.ativa").value(true));
     }
 
+    @Test
+    void aceitaMapeamentoMvpSinteticoNaValidacaoESalvamento() throws Exception {
+        var mvp = Fixtures.ler("mapeamento-mvp-sintetico.json");
+
+        mvc.perform(post("/api/config/validar").contentType("application/json").content(mvp))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valida").value(true));
+
+        mvc.perform(post("/api/config").contentType("application/json").content(mvp))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.versao").value(1))
+                .andExpect(jsonPath("$.ativa").value(true));
+    }
+
+    @Test
+    void rejeitaTransformacaoEExpressaoInvalidasCom422PreservandoConfigAtiva() throws Exception {
+        mvc.perform(post("/api/config").contentType("application/json").content(Fixtures.ler("mapeamento-mvp-sintetico.json")))
+                .andExpect(status().isCreated());
+
+        var jsonInvalido = """
+            {"mapeamentos":[{"recurso":"Observation","toFHIR":[
+              {"caminhoOrigem":"$.a","caminhoDestino":"code.coding[0].code","tipoConversao":"TRANSFORMACAO","parametroConversao":"inexistente","obrigatorio":true},
+              {"caminhoOrigem":"$.b","caminhoDestino":"valueQuantity.value","tipoConversao":"EXPRESSAO","parametroConversao":"(","obrigatorio":true,"condicaoObrigatoriedade":"("}]}]}
+            """;
+
+        mvc.perform(post("/api/config/validar").contentType("application/json").content(jsonInvalido))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.erro").value("CONFIG_INVALIDA"))
+                .andExpect(jsonPath("$.detalhes.length()").value(3));
+
+        mvc.perform(post("/api/config").contentType("application/json").content(jsonInvalido))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.erro").value("CONFIG_INVALIDA"))
+                .andExpect(jsonPath("$.detalhes[0].caminho").value("mapeamentos[0].toFHIR[0].parametroConversao"))
+                .andExpect(jsonPath("$.detalhes[1].caminho").value("mapeamentos[0].toFHIR[1].parametroConversao"))
+                .andExpect(jsonPath("$.detalhes[2].caminho").value("mapeamentos[0].toFHIR[1].condicaoObrigatoriedade"));
+
+        mvc.perform(get("/api/config/ativa"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versao").value(1));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"/api/config", "/api/config/validar"})
     void corpoAusenteRetorna400(String rota) throws Exception {

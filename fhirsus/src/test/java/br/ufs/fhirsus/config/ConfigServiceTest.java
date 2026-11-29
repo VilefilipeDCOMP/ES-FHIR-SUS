@@ -101,9 +101,16 @@ class ConfigServiceTest {
 
     @Test
     void configInvalidaNuncaSubstituiAAtiva() {
-        service.salvar(Fixtures.ler("config-valida.json"));
+        service.salvar(Fixtures.ler("mapeamento-mvp-sintetico.json"));
+        var regraInvalida = """
+            {"mapeamentos":[{"recurso":"Patient","toFHIR":[
+              {"caminhoOrigem":"$.a","caminhoDestino":"birthDate","tipoConversao":"TRANSFORMACAO","parametroConversao":"inexistente","obrigatorio":false},
+              {"caminhoOrigem":"$","caminhoDestino":"name[0].text","tipoConversao":"EXPRESSAO","parametroConversao":"(","obrigatorio":true}]}]}
+            """;
         assertThrows(ConfigInvalidaException.class,
                 () -> service.salvar(Fixtures.ler("config-invalida-semantica.json")));
+        assertThrows(ConfigInvalidaException.class,
+                () -> service.salvar(regraInvalida));
         assertThrows(ConfigSintaxeException.class,
                 () -> service.salvar(Fixtures.ler("config-invalida-sintaxe.json")));
         assertEquals(1, configRepo.count());
