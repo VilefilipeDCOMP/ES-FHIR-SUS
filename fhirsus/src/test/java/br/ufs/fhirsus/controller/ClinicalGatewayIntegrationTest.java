@@ -182,7 +182,7 @@ class ClinicalGatewayIntegrationTest {
             ObjectNode laudo = (ObjectNode) chamada.callRealMethod();
             laudo.remove("status");
             return laudo;
-        }).when(motor).converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR));
+        }).when(motor).converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any());
 
         var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 500, "exception")
                 .andExpect(jsonPath("$.issue[0].diagnostics", containsString("DiagnosticReport.status")))

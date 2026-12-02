@@ -288,9 +288,10 @@ class ClinicalOrchestratorServiceTest {
     @Test
     void deveRemoverOutrosTiposDeValorGeradosPeloMapeamento() {
         ConversionEngine engine = mock(ConversionEngine.class);
-        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR)))
+        when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
+        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(mapper.createObjectNode());
-        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR)))
+        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(mapper.createObjectNode().put("valueBoolean", true).put("valueInteger", 1));
 
         ObjectNode laudo = mapper.createObjectNode();
@@ -331,11 +332,12 @@ class ClinicalOrchestratorServiceTest {
     @DisplayName("PR Review: Deve preservar valores gerados pelo motor (custom rules) quando resultado e resultado_valor forem ausentes")
     void devePreservarValorGeradoPeloMotorQuandoAliasesForemAusentes() {
         ConversionEngine engine = mock(ConversionEngine.class);
-        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR)))
+        when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
+        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(mapper.createObjectNode());
         ObjectNode obsComValorCustomizado = mapper.createObjectNode();
         obsComValorCustomizado.putObject("valueQuantity").put("value", 150.0);
-        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR)))
+        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(obsComValorCustomizado);
 
         ObjectNode laudo = mapper.createObjectNode();

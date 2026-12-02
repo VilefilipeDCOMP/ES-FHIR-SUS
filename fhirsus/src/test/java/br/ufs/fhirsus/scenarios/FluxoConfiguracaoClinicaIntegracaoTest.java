@@ -2,6 +2,7 @@ package br.ufs.fhirsus.scenarios;
 
 import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabClientProperties;
+import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
@@ -12,8 +13,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
@@ -23,8 +27,16 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 class FluxoConfiguracaoClinicaIntegracaoTest {
@@ -37,6 +49,9 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
 
     @Autowired
     private LabClientProperties laboratorio;
+
+    @MockitoSpyBean
+    private LabLegacyClient labClient;
 
     @Autowired
     private ConfigVersaoRepository configRepo;
@@ -106,6 +121,48 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
         HttpResponse<String> respostaClinicaV2 = postJson(
                 "/api/v1/clinical/requests", pedidoComExame("EXAME-CI-01"), FHIR_JSON);
         verificarBundleComCodigoObservacao(respostaClinicaV2, "EXAME-CI-V2");
+    }
+
+    @Test
+    void deveUsarAMesmaVersaoDuranteATrocaDeConfiguracao() throws Exception {
+        String versaoA = configuracaoMvpComVersao("LAB-042", "Versão A");
+        String versaoB = configuracaoMvpComVersao("LAB-142", "Versão B");
+        assertThat(ativarConfiguracao(versaoA)).isEqualTo(1);
+
+        var chegouAoLaboratorio = new CountDownLatch(1);
+        var liberarResultado = new CountDownLatch(1);
+        doAnswer(chamada -> {
+            chegouAoLaboratorio.countDown();
+            assertThat(liberarResultado.await(30, TimeUnit.SECONDS))
+                    .as("A versão B deve ser ativada antes da resposta do laboratório")
+                    .isTrue();
+            return resultadoSintetico(chamada.getArgument(0));
+        }).doAnswer(chamada -> resultadoSintetico(chamada.getArgument(0)))
+                .when(labClient).enviarPedidoLegado(any(), anyBoolean(), anyLong());
+
+        String pedido = json.readTree(lerFixture("fixtures/exemplos-mapeamento-mvp.json"))
+                .at("/ServiceRequest/fhir").toString();
+        String endpointClinico = "/api/v1/clinical/requests";
+        var primeira = cliente.sendAsync(requisicaoPostJson(endpointClinico, pedido, FHIR_JSON),
+                HttpResponse.BodyHandlers.ofString());
+        try {
+            assertThat(chegouAoLaboratorio.await(30, TimeUnit.SECONDS)).isTrue();
+            assertThat(ativarConfiguracao(versaoB)).isEqualTo(2);
+            HttpResponse<String> ativa = get("/api/config/ativa");
+            assertThat(ativa.statusCode()).isEqualTo(200);
+            assertThat(json.readTree(ativa.body()).path("versao").asInt()).isEqualTo(2);
+            assertThat(primeira.isDone()).isFalse();
+        } finally {
+            liberarResultado.countDown();
+        }
+
+        verificarVersaoDasObservacoes(primeira.get(30, TimeUnit.SECONDS), "Versão A");
+        verificarVersaoDasObservacoes(postJson(endpointClinico, pedido, FHIR_JSON), "Versão B");
+
+        var pedidos = ArgumentCaptor.forClass(JsonNode.class);
+        verify(labClient, times(2)).enviarPedidoLegado(pedidos.capture(), anyBoolean(), anyLong());
+        assertThat(pedidos.getAllValues()).extracting(p -> p.path("codigoExame").asText())
+                .containsExactly("LAB-042", "LAB-142");
     }
 
     @Test
@@ -193,6 +250,57 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
         HttpResponse<String> healthActuator = get("/actuator/health");
         assertThat(healthActuator.statusCode()).isEqualTo(200);
         assertThat(json.readTree(healthActuator.body()).path("status").asText()).isEqualTo("UP");
+    }
+
+    private int ativarConfiguracao(String configuracao) throws IOException, InterruptedException {
+        HttpResponse<String> resposta = postJson("/api/config", configuracao, JSON_MEDIA_TYPE);
+        assertThat(resposta.statusCode()).as("Corpo recebido: %s", resposta.body()).isEqualTo(201);
+        JsonNode versao = json.readTree(resposta.body());
+        assertThat(versao.path("ativa").asBoolean()).isTrue();
+        return versao.path("versao").asInt();
+    }
+
+    private String configuracaoMvpComVersao(String codigoLab, String marcador) {
+        JsonNode configuracao = json.readTree(ConfiguracaoSinteticaTeste.conteudo());
+        for (JsonNode dominio : configuracao.path("dominios")) {
+            if ("codigos_exames".equals(dominio.path("nome").asText())) {
+                ObjectNode equivalencias = (ObjectNode) dominio.path("equivalencia");
+                JsonNode code = equivalencias.remove("LAB-042");
+                equivalencias.set(codigoLab, code);
+            }
+        }
+        for (JsonNode mapeamento : configuracao.path("mapeamentos")) {
+            if ("Observation".equals(mapeamento.path("recurso").asText())) {
+                ((ArrayNode) mapeamento.path("toFHIR")).addObject()
+                        .put("caminhoDestino", "method.text")
+                        .put("tipoConversao", "CONSTANTE")
+                        .put("parametroConversao", marcador)
+                        .put("obrigatorio", true);
+            }
+        }
+        return configuracao.toString();
+    }
+
+    private ObjectNode resultadoSintetico(JsonNode pedidoLegado) {
+        ObjectNode resposta = json.createObjectNode();
+        ArrayNode itens = resposta.putArray("laudo_itens");
+        String codigoLab = pedidoLegado.path("codigoExame").asText();
+        for (double resultado : new double[]{92.4, 93.1}) {
+            itens.addObject()
+                    .put("codigoExame", codigoLab)
+                    .put("situacao", "LIBERADO")
+                    .put("resultado", resultado)
+                    .put("unidade", "mg/dL");
+        }
+        return resposta;
+    }
+
+    private void verificarVersaoDasObservacoes(HttpResponse<String> resposta, String marcador) {
+        verificarBundleComCodigoObservacao(resposta, "2345-7");
+        JsonNode bundle = json.readTree(resposta.body());
+        assertThat(bundle.path("entry").size()).isEqualTo(3);
+        assertThat(bundle.at("/entry/1/resource/method/text").asText()).isEqualTo(marcador);
+        assertThat(bundle.at("/entry/2/resource/method/text").asText()).isEqualTo(marcador);
     }
 
     private void verificarBundleComCodigoObservacao(HttpResponse<String> resposta, String codigoEsperado) {
@@ -332,13 +440,16 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
 
     private HttpResponse<String> postJson(String caminho, String corpo, String contentType)
             throws IOException, InterruptedException {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(urlLocal() + caminho))
+        return cliente.send(requisicaoPostJson(caminho, corpo, contentType), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest requisicaoPostJson(String caminho, String corpo, String contentType) {
+        return HttpRequest.newBuilder(URI.create(urlLocal() + caminho))
                 .timeout(Duration.ofSeconds(60))
                 .header("Content-Type", contentType)
                 .header("Accept", contentType)
                 .POST(HttpRequest.BodyPublishers.ofString(corpo))
                 .build();
-        return cliente.send(req, HttpResponse.BodyHandlers.ofString());
     }
 
     private String lerFixture(String classpath) throws IOException {

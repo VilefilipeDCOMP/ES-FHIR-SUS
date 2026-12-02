@@ -3,7 +3,7 @@
 **Frente:** API / Gateway · **Responsável:** Bruno Carvalho Santana Rocha (@BrunocsRocha)  
 **Data da Execução:** 22/11/2026 · **Ambiente:** Java 21 / Spring Boot 4.0.10 / Maven 3.9  
 
-[Aceite da CONV-01 no P4](#aceite-da-conv-01-no-p4)
+[Aceite da CONV-01 no P4](#aceite-da-conv-01-no-p4) · [Evidência da CONV-02 no P4](#evidência-da-conv-02-no-p4)
 
 ---
 
@@ -133,3 +133,12 @@ O motor usa a configuração ativa e as equivalências declaradas nela. As falha
 
 - `mvn -o -B -pl fhirsus verify` executou **285 testes**, com zero falhas, erros ou testes ignorados. O [teste de integração do Gateway](../fhirsus/src/test/java/br/ufs/fhirsus/controller/ClinicalGatewayIntegrationTest.java) verifica os erros, o código sem equivalência nas duas direções e a recuperação.
 - No ensaio local com PostgreSQL 18.6 e a [fixture sintética do MVP](../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json), os três erros na entrada produziram os retornos aprovados e zero chamadas ao laboratório. A requisição válida seguinte retornou `200` com a observação LOINC `2345-7`. O mesmo Gateway voltou a responder após o PostgreSQL ser religado.
+
+## Evidência da CONV-02 no P4
+
+A branch `feature/fixar-versao-por-requisicao`, baseada em `ebdbe24`, carrega a configuração ativa uma vez por requisição clínica, logo após validar a entrada. O Gateway reutiliza esse modelo no envio ao laboratório e na conversão da resposta.
+
+Em 02/12/2026, o [teste de integração da troca de versão](../fhirsus/src/test/java/br/ufs/fhirsus/scenarios/FluxoConfiguracaoClinicaIntegracaoTest.java#L127) usou duas variantes da fixture sintética do MVP. A primeira requisição enviou `LAB-042` sob a versão A. O teste ativou B via `POST /api/config` e confirmou a versão ativa antes de liberar o retorno do laboratório simulado. A primeira resposta trouxe duas observações com as regras de A. A requisição seguinte enviou `LAB-142` e trouxe duas observações com as regras de B, com o mesmo Gateway em execução. As duas respostas retornaram `200` e passaram pela validação HAPI FHIR R4.
+
+- `mvn -o -B -pl fhirsus verify` executou **286 testes**, com zero falhas, erros ou testes ignorados.
+- O cenário de troca também passou isoladamente no PostgreSQL 18.6 local, após a aplicação das migrações V1 e V2.
