@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.engine;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.config.service.ConfigService;
 import br.ufs.fhirsus.map.FalhaConversao;
 import br.ufs.fhirsus.map.MapeamentoConfig;
@@ -26,7 +27,7 @@ class MotorConversaoAdapterTest {
     @BeforeEach
     void setUp() {
         configService = mock(ConfigService.class);
-        when(configService.ativaComoModelo()).thenReturn(Optional.empty());
+        when(configService.ativaComoModelo()).thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
         adapter = new MotorConversaoAdapter(configService);
     }
 
@@ -39,8 +40,8 @@ class MotorConversaoAdapterTest {
                   "status": "active",
                   "intent": "order",
                   "subject": {"reference": "Patient/PAC-001"},
-                  "identifier": [{"value": "PED-001"}],
-                  "code": {"coding": [{"code": "EXAME-001"}]}
+                  "identifier": [{"system": "https://clinica.example/identificadores/pedidos", "value": "PED-001"}],
+                  "code": {"coding": [{"system": "http://loinc.org", "code": "2345-7"}]}
                 }
                 """);
 
@@ -64,36 +65,35 @@ class MotorConversaoAdapterTest {
         assertNotNull(fhir);
         assertEquals("Observation", fhir.path("resourceType").asText());
         assertEquals("final", fhir.path("status").asText());
-        assertEquals("EXAME-001", fhir.at("/code/coding/0/code").asText());
+        assertEquals("2345-7", fhir.at("/code/coding/0/code").asText());
+        assertEquals("http://loinc.org", fhir.at("/code/coding/0/system").asText());
         assertEquals(42.5, fhir.at("/valueQuantity/value").asDouble());
     }
 
     @Test
-    void deveRejeitarStatusSemEquivalenciaComExameConhecidoOuLocal() {
-        for (String codigo : new String[]{"LAB-042", "LAB-LOCAL"}) {
-            ObjectNode item = JSON.createObjectNode()
-                    .put("codigoExame", codigo)
-                    .put("situacao", "PRELIMINAR")
-                    .put("resultado", 42.5);
-            FalhaConversao falha = assertThrows(FalhaConversao.class,
-                    () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR));
+    void deveRejeitarStatusSemEquivalenciaComExameConhecido() {
+        ObjectNode item = JSON.createObjectNode()
+                .put("codigoExame", "LAB-042")
+                .put("situacao", "PRELIMINAR")
+                .put("resultado", 42.5);
 
-            assertEquals(FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA, falha.getCodigo());
-            assertEquals("$.situacao", falha.getCaminho());
-        }
+        FalhaConversao falha = assertThrows(FalhaConversao.class,
+                () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR));
+        assertEquals(FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA, falha.getCodigo());
+        assertEquals("$.situacao", falha.getCaminho());
     }
 
     @Test
-    void devePreservarCodigoLocalQuandoStatusTemEquivalencia() {
+    void deveRejeitarCodigoLocalMesmoQuandoStatusTemEquivalencia() {
         ObjectNode item = JSON.createObjectNode()
                 .put("codigoExame", "LAB-LOCAL")
                 .put("situacao", "LIBERADO")
                 .put("resultado", 42.5);
 
-        ObjectNode observation = adapter.converter(item, "Observation", SentidoConversao.TO_FHIR);
-
-        assertEquals("LAB-LOCAL", observation.at("/code/coding/0/code").asText());
-        assertEquals("final", observation.path("status").asText());
+        FalhaConversao falha = assertThrows(FalhaConversao.class,
+                () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR));
+        assertEquals(FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA, falha.getCodigo());
+        assertEquals("$.codigoExame", falha.getCaminho());
     }
 
     @Test
@@ -121,7 +121,7 @@ class MotorConversaoAdapterTest {
         JsonNode entrada = JSON.readTree("""
                 {
                   "resourceType": "ServiceRequest",
-                  "identifier": [{"value": "PED-999"}],
+                  "identifier": [{"system": "https://clinica.example/identificadores/pedidos", "value": "PED-999"}],
                   "code": {"coding": [{"code": "CODIGO_INEXISTENTE"}]}
                 }
                 """);

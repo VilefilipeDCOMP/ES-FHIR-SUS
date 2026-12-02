@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.controller;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
 import br.ufs.fhirsus.exception.GlobalExceptionHandler;
@@ -31,7 +32,8 @@ class ClinicalGatewayControllerTest {
     @BeforeEach
     void setUp() {
         ServiceRequestValidator validator = new ServiceRequestValidator();
-        MotorConversaoAdapter engine = new MotorConversaoAdapter(null);
+        var configService = ConfiguracaoSinteticaTeste.servicoComConfiguracaoLegadaAtiva();
+        MotorConversaoAdapter engine = new MotorConversaoAdapter(configService);
         labClient = mock(LabLegacyClient.class);
         ClinicalOrchestratorService service = new ClinicalOrchestratorService(validator, engine, labClient);
         ClinicalGatewayController controller = new ClinicalGatewayController(service);

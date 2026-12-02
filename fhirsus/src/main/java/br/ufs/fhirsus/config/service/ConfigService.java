@@ -61,7 +61,7 @@ public class ConfigService {
         return repository.findAllByOrderByVersaoDesc();
     }
 
-    @Transactional(readOnly = true)
+    // A consulta única dispensa uma transação cujo rollback poderia mascarar a perda de conexão.
     public Optional<MapeamentoConfig> ativaComoModelo() {
         return repository.findByAtivaTrue().map(v -> parser.parse(v.getConteudo()));
     }

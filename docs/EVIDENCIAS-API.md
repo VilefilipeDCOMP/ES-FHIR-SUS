@@ -3,6 +3,8 @@
 **Frente:** API / Gateway · **Responsável:** Bruno Carvalho Santana Rocha (@BrunocsRocha)  
 **Data da Execução:** 22/11/2026 · **Ambiente:** Java 21 / Spring Boot 4.0.10 / Maven 3.9  
 
+[Aceite da CONV-01 no P4](#aceite-da-conv-01-no-p4)
+
 ---
 
 ## 1. Resumo Executivo da Suíte de Testes
@@ -113,3 +115,21 @@ Esta suíte consome diretamente as fixtures sintéticas padronizadas em `src/tes
 [INFO] BUILD SUCCESS
 [INFO] ------------------------------------------------------------------------
 ```
+
+## Aceite da CONV-01 no P4
+
+Bruno aprovou o contrato do Gateway em 02/12/2026 após a validação local da branch
+`feature/conv-01-corrigir-fallbacks`, baseada em `c2c950b` com as alterações da CONV-01.
+
+O endpoint `POST /api/v1/clinical/requests` devolve um `OperationOutcome` com `severity` igual a `error`.
+
+| Cenário | HTTP | `issue.code` | Identificador em `issue.diagnostics` |
+|---|---:|---|---|
+| Configuração ativa ausente | `503` | `processing` | `SEM_CONFIG_ATIVA` |
+| Banco de configurações indisponível | `503` | `transient` | `BANCO_INDISPONIVEL` |
+| Código sem equivalência, na ida ou na volta | `422` | `not-supported` | `CODIGO_SEM_EQUIVALENCIA` |
+
+O motor usa a configuração ativa e as equivalências declaradas nela. As falhas na ida interrompem o fluxo antes de chamar o laboratório. Quando o código sem equivalência vem do laboratório, o Gateway rejeita o resultado e devolve o mesmo `422`. A requisição válida seguinte retorna `200` depois da recuperação.
+
+- `mvn -o -B -pl fhirsus verify` executou **285 testes**, com zero falhas, erros ou testes ignorados. O [teste de integração do Gateway](../fhirsus/src/test/java/br/ufs/fhirsus/controller/ClinicalGatewayIntegrationTest.java) verifica os erros, o código sem equivalência nas duas direções e a recuperação.
+- No ensaio local com PostgreSQL 18.6 e a [fixture sintética do MVP](../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json), os três erros na entrada produziram os retornos aprovados e zero chamadas ao laboratório. A requisição válida seguinte retornou `200` com a observação LOINC `2345-7`. O mesmo Gateway voltou a responder após o PostgreSQL ser religado.

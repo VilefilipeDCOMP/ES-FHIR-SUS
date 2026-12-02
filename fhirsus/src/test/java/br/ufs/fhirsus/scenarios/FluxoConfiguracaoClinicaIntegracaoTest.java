@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.scenarios;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabClientProperties;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
@@ -67,6 +68,13 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
         HttpResponse<String> inicial = get("/api/config/ativa");
         assertThat(inicial.statusCode()).isEqualTo(404);
         assertThat(json.readTree(inicial.body()).path("erro").asText()).isEqualTo("SEM_CONFIG_ATIVA");
+
+        HttpResponse<String> semConfiguracao = postJson(
+                "/api/v1/clinical/requests", pedidoComExame("EXAME-001"), FHIR_JSON);
+        assertThat(semConfiguracao.statusCode()).isEqualTo(503);
+        JsonNode outcome = json.readTree(semConfiguracao.body());
+        assertThat(outcome.path("resourceType").asText()).isEqualTo("OperationOutcome");
+        assertThat(outcome.at("/issue/0/diagnostics").asText()).startsWith("[SEM_CONFIG_ATIVA]");
 
         String configV1 = configuracaoSintetica("EXAME-CI-01", "EXAME-CI-V1");
         HttpResponse<String> validacao = postJson("/api/config/validar", configV1, JSON_MEDIA_TYPE);
@@ -168,7 +176,7 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
 
     @Test
     void deveValidarConfiguracaoPadraoERejeitarTipoDesconhecidoEDisponibilizarSaude() throws Exception {
-        String configPadrao = lerFixture("mapeamento-p3-sintetico.json");
+        String configPadrao = ConfiguracaoSinteticaTeste.conteudo();
         HttpResponse<String> valida = postJson("/api/config/validar", configPadrao, JSON_MEDIA_TYPE);
         assertThat(valida.statusCode()).isEqualTo(200);
         assertThat(json.readTree(valida.body()).path("valida").asBoolean()).isTrue();
