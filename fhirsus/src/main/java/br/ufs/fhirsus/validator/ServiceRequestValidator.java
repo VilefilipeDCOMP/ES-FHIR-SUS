@@ -4,6 +4,7 @@ import br.ufs.fhirsus.exception.FhirStructuralValidationException;
 import br.ufs.fhirsus.exception.FhirValidationException;
 import br.ufs.fhirsus.exception.InvalidPayloadException;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
+import ca.uhn.fhir.validation.ResultSeverityEnum;
 import ca.uhn.fhir.validation.ValidationResult;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -54,12 +55,14 @@ public class ServiceRequestValidator {
             ValidationResult resultadoFhir = validadorFhir.validar(root.toString(), resourceType);
             if (!resultadoFhir.isSuccessful() && resultadoFhir.getMessages() != null && !resultadoFhir.getMessages().isEmpty()) {
                 var primeiroErro = resultadoFhir.getMessages().stream()
-                        .filter(m -> m.getSeverity() == ca.uhn.fhir.validation.ResultSeverityEnum.ERROR)
+                        .filter(m -> m != null && (m.getSeverity() == ResultSeverityEnum.ERROR
+                                || m.getSeverity() == ResultSeverityEnum.FATAL))
                         .findFirst()
                         .orElse(resultadoFhir.getMessages().get(0));
+                String local = primeiroErro.getLocationString();
                 throw new FhirStructuralValidationException(
                         primeiroErro.getMessage(),
-                        primeiroErro.getLocationString() != null ? primeiroErro.getLocationString() : resourceType,
+                        local != null && !local.isBlank() ? local : resourceType,
                         "structure"
                 );
             }
@@ -169,17 +172,41 @@ public class ServiceRequestValidator {
     }
 
     private String extrairNumeroPedido(JsonNode sr) {
-        if (sr.has("identifier") && sr.get("identifier").isArray() && !sr.get("identifier").isEmpty()) {
-            return sr.get("identifier").get(0).path("value").asText(null);
+        String valorIdentifier = primeiroTextoValido(sr.path("identifier"), "value");
+        if (valorIdentifier != null) {
+            return valorIdentifier;
         }
-        return sr.path("id").asText(null);
+        return textoNaoVazio(sr.path("id"));
     }
 
     private String extrairCodigoExame(JsonNode sr) {
-        JsonNode coding = sr.path("code").path("coding");
-        if (coding.isArray() && !coding.isEmpty()) {
-            return coding.get(0).path("code").asText(null);
+        String codigo = primeiroTextoValido(sr.path("code").path("coding"), "code");
+        if (codigo != null) {
+            return codigo;
         }
-        return sr.path("code").path("text").asText(null);
+        return textoNaoVazio(sr.path("code").path("text"));
+    }
+
+    private String primeiroTextoValido(JsonNode arrayNode, String campo) {
+        if (!arrayNode.isArray()) {
+            return null;
+        }
+        for (JsonNode item : arrayNode) {
+            if (item != null && item.isObject()) {
+                String valor = textoNaoVazio(item.path(campo));
+                if (valor != null) {
+                    return valor;
+                }
+            }
+        }
+        return null;
+    }
+
+    private String textoNaoVazio(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode() || !node.isString()) {
+            return null;
+        }
+        String texto = node.asText();
+        return texto.isBlank() ? null : texto;
     }
 }

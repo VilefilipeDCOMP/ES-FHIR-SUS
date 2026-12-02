@@ -15,6 +15,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Adaptador de integração oficial (CT-02 / ADR09) que conecta o pipeline do Gateway
  * ao Motor de Conversão oficial de regras configuráveis (Luiz Manoel) e ao serviço
@@ -25,6 +28,7 @@ import tools.jackson.databind.node.ObjectNode;
 public class MotorConversaoAdapter implements ConversionEngine {
 
     private static final Logger log = LoggerFactory.getLogger(MotorConversaoAdapter.class);
+    private static final String SYSTEM_PEDIDOS_CLINICA = "https://clinica.example/identificadores/pedidos";
 
     private final MotorConversao motorConversao;
     private final ConfigService configService;
@@ -48,37 +52,97 @@ public class MotorConversaoAdapter implements ConversionEngine {
     }
 
     private JsonNode normalizarPayload(JsonNode payload, String recurso, SentidoConversao sentido) {
-        if ("ServiceRequest".equalsIgnoreCase(recurso) && sentido == SentidoConversao.TO_LEGADO && payload != null) {
-            ObjectNode srCopy = null;
-            boolean temIdentifier = payload.has("identifier") && payload.get("identifier").isArray() && !payload.get("identifier").isEmpty();
-            if (!temIdentifier && payload.has("id")) {
+        if (!"ServiceRequest".equalsIgnoreCase(recurso)
+                || sentido != SentidoConversao.TO_LEGADO
+                || payload == null
+                || !payload.isObject()) {
+            return payload;
+        }
+
+        ObjectNode srCopy = null;
+
+        JsonNode identifierNode = payload.get("identifier");
+        List<ObjectNode> identifiersValidos = coletarItensValidos(identifierNode, "value");
+        if (identifiersValidos.isEmpty()) {
+            String id = textoNaoVazio(payload.get("id"));
+            if (id != null) {
                 srCopy = (ObjectNode) payload.deepCopy();
-                ArrayNode identArr = srCopy.putArray("identifier");
-                identArr.addObject().put("value", payload.path("id").asText());
+                // Alinha o fallback de id ao filtro por system exigido pelo mapeamento MVP.
+                srCopy.putArray("identifier").addObject()
+                        .put("system", SYSTEM_PEDIDOS_CLINICA)
+                        .put("value", id);
             }
-            boolean temCoding = payload.at("/code/coding/0/code").isTextual();
-            if (!temCoding && payload.at("/code/text").isTextual()) {
-                if (srCopy == null) {
-                    srCopy = (ObjectNode) payload.deepCopy();
+        } else if (!itemNoIndiceZeroValido(identifierNode, "value")) {
+            srCopy = (ObjectNode) payload.deepCopy();
+            substituirPorItensValidos(srCopy, "identifier", identifiersValidos);
+        }
+
+        JsonNode codeNode = payload.get("code");
+        if (codeNode != null && codeNode.isObject()) {
+            JsonNode codingNode = codeNode.get("coding");
+            List<ObjectNode> codingsValidos = coletarItensValidos(codingNode, "code");
+            if (!codingsValidos.isEmpty()) {
+                if (!itemNoIndiceZeroValido(codingNode, "code")) {
+                    if (srCopy == null) {
+                        srCopy = (ObjectNode) payload.deepCopy();
+                    }
+                    substituirPorItensValidos((ObjectNode) srCopy.get("code"), "coding", codingsValidos);
                 }
-                String textCode = payload.at("/code/text").asText();
-                ObjectNode codeObj = srCopy.has("code") && srCopy.get("code").isObject()
-                        ? (ObjectNode) srCopy.get("code")
-                        : srCopy.putObject("code");
-                ArrayNode coding = codeObj.has("coding") && codeObj.get("coding").isArray()
-                        ? (ArrayNode) codeObj.get("coding")
-                        : codeObj.putArray("coding");
-                if (coding.isEmpty()) {
-                    coding.addObject().put("code", textCode);
-                } else if (!coding.get(0).has("code")) {
-                    ((ObjectNode) coding.get(0)).put("code", textCode);
+            } else {
+                String textCode = textoNaoVazio(codeNode.get("text"));
+                if (textCode != null) {
+                    if (srCopy == null) {
+                        srCopy = (ObjectNode) payload.deepCopy();
+                    }
+                    ObjectNode codeObj = (ObjectNode) srCopy.get("code");
+                    JsonNode codingExistente = codeObj.get("coding");
+                    if (codingExistente != null && codingExistente.isArray()
+                            && !codingExistente.isEmpty() && codingExistente.get(0).isObject()) {
+                        ((ObjectNode) codingExistente.get(0)).put("code", textCode);
+                    } else {
+                        codeObj.putArray("coding").addObject().put("code", textCode);
+                    }
                 }
-            }
-            if (srCopy != null) {
-                return srCopy;
             }
         }
-        return payload;
+
+        return srCopy != null ? srCopy : payload;
+    }
+
+    private void substituirPorItensValidos(ObjectNode alvo, String campo, List<ObjectNode> itens) {
+        ArrayNode array = alvo.putArray(campo);
+        for (ObjectNode item : itens) {
+            array.add(item.deepCopy());
+        }
+    }
+
+    private List<ObjectNode> coletarItensValidos(JsonNode arrayNode, String campoObrigatorio) {
+        if (arrayNode == null || !arrayNode.isArray()) {
+            return List.of();
+        }
+        List<ObjectNode> validos = new ArrayList<>();
+        for (JsonNode item : arrayNode) {
+            if (item != null && item.isObject() && textoNaoVazio(item.get(campoObrigatorio)) != null) {
+                validos.add((ObjectNode) item);
+            }
+        }
+        return validos;
+    }
+
+    private boolean itemNoIndiceZeroValido(JsonNode arrayNode, String campoObrigatorio) {
+        if (arrayNode == null || !arrayNode.isArray() || arrayNode.isEmpty()) {
+            return false;
+        }
+        JsonNode primeiro = arrayNode.get(0);
+        return primeiro != null && primeiro.isObject() && textoNaoVazio(primeiro.get(campoObrigatorio)) != null;
+    }
+
+    private String textoNaoVazio(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode() || !node.isString()) {
+            return null;
+        }
+        String texto = node.asText();
+        return texto.isBlank() ? null : texto;
     }
 
     @Override
