@@ -264,6 +264,7 @@ export const httpMappingApi: MappingGateway = {
       erros,
       avisos,
       payloadSaida: ehObjetoPlano(body.resultado) ? body.resultado : undefined,
+      origem: 'MOTOR',
     };
   },
 
