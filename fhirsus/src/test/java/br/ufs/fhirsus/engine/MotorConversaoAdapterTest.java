@@ -8,6 +8,8 @@ import br.ufs.fhirsus.map.SentidoConversao;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -172,5 +174,124 @@ class MotorConversaoAdapterTest {
 
         assertEquals("PED-CUSTOM-77", legado.path("pedidoCustom").asText());
         verify(configService, atLeastOnce()).ativaComoModelo();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[]",
+            "[{\"resourceType\":\"ServiceRequest\",\"id\":\"PED-001\"}]",
+            "\"escalar\"",
+            "123",
+            "null",
+            "{\"resourceType\":\"ServiceRequest\",\"id\":[\"array\"],\"identifier\":\"texto\",\"code\":\"texto\"}",
+            "{\"resourceType\":\"ServiceRequest\",\"code\":[\"array\"]}",
+            "{\"resourceType\":\"ServiceRequest\",\"code\":{\"coding\":[\"nao-objeto\",123,null],\"text\":[\"nao-string\"]}}"
+    })
+    @DisplayName("Não deve lançar ClassCastException em normalizarPayload para entradas não-objeto ou malformadas")
+    void naoDeveLancarClassCastExceptionParaEntradasNaoObjetoOuMalformadas(String jsonInvalido) {
+        JsonNode entrada = JSON.readTree(jsonInvalido);
+
+        assertThrows(FalhaConversao.class,
+                () -> adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO));
+    }
+
+    @Test
+    @DisplayName("Deve usar fallback de id com system da clínica quando ServiceRequest não tiver identifier válido")
+    void deveUsarFallbackDeIdComSystemDaClinicaQuandoNaoHouverIdentifierValido() {
+        JsonNode entrada = JSON.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-ID-001",
+                  "status": "active",
+                  "intent": "order",
+                  "subject": {"reference": "Patient/PAC-001"},
+                  "identifier": [{"system": "https://clinica.example/identificadores/pedidos"}, {"value": "  "}],
+                  "code": {"coding": [{"system": "http://loinc.org", "code": "2345-7"}]}
+                }
+                """);
+
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+
+        assertEquals("PED-ID-001", legado.path("numeroPedido").asText());
+        assertEquals("LAB-042", legado.path("codigoExame").asText());
+    }
+
+    @Test
+    @DisplayName("Não deve mascarar identifier de outro system usando id como fallback silencioso")
+    void naoDeveMascararIdentifierDeOutroSistemaUsandoId() {
+        JsonNode entrada = JSON.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-ID-001",
+                  "status": "active",
+                  "intent": "order",
+                  "subject": {"reference": "Patient/PAC-001"},
+                  "identifier": [{"system": "https://clinica.example/identificadores/externos", "value": "EXT-999"}],
+                  "code": {"coding": [{"system": "http://loinc.org", "code": "2345-7"}]}
+                }
+                """);
+
+        FalhaConversao falha = assertThrows(FalhaConversao.class,
+                () -> adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO));
+
+        assertEquals(FalhaConversao.Codigo.CAMPO_OBRIGATORIO, falha.getCodigo());
+        assertEquals("numeroPedido", falha.getCaminho());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"text\":\"2345-7\"}",
+            "{\"coding\":[],\"text\":\"2345-7\"}",
+            "{\"coding\":[{\"system\":\"http://loinc.org\"},{\"code\":\"  \"}],\"text\":\"2345-7\"}",
+            "{\"coding\":[\"nao-objeto\",null],\"text\":\"2345-7\"}"
+    })
+    @DisplayName("Deve usar code.text com segurança quando coding for ausente, vazio, incompleto ou não-objeto")
+    void deveUsarCodeTextQuandoCodingNaoTiverCodigoValido(String codeJson) {
+        JsonNode entrada = JSON.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "status": "active",
+                  "intent": "order",
+                  "subject": {"reference": "Patient/PAC-001"},
+                  "identifier": [{"system": "https://clinica.example/identificadores/pedidos", "value": "PED-001"}],
+                  "code": %s
+                }
+                """.formatted(codeJson));
+
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+
+        assertEquals("PED-001", legado.path("numeroPedido").asText());
+        assertEquals("LAB-042", legado.path("codigoExame").asText());
+    }
+
+    @Test
+    @DisplayName("Deve priorizar coding válido após itens incompletos sem sobrescrever com code.text")
+    void devePriorizarCodingValidoAposItemIncompletoSemSobrescreverComCodeText() {
+        JsonNode entrada = JSON.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "status": "active",
+                  "intent": "order",
+                  "subject": {"reference": "Patient/PAC-001"},
+                  "identifier": [
+                    null,
+                    {"system": "https://clinica.example/identificadores/externos"},
+                    {"system": "https://clinica.example/identificadores/pedidos", "value": "PED-MULTI-01"}
+                  ],
+                  "code": {
+                    "coding": [
+                      {"system": "http://loinc.org"},
+                      "nao-objeto",
+                      {"system": "http://loinc.org", "code": "2345-7"}
+                    ],
+                    "text": "Glicemia em jejum"
+                  }
+                }
+                """);
+
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+
+        assertEquals("PED-MULTI-01", legado.path("numeroPedido").asText());
+        assertEquals("LAB-042", legado.path("codigoExame").asText());
     }
 }
