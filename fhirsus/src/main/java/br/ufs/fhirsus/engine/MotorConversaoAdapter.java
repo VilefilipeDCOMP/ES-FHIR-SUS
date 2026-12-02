@@ -5,6 +5,7 @@ import br.ufs.fhirsus.exception.ConfiguracaoConversaoIndisponivelException;
 import br.ufs.fhirsus.map.MapeamentoConfig;
 import br.ufs.fhirsus.map.MotorConversao;
 import br.ufs.fhirsus.map.SentidoConversao;
+import br.ufs.fhirsus.validator.ServiceRequestValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Primary;
@@ -15,7 +16,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -62,9 +62,9 @@ public class MotorConversaoAdapter implements ConversionEngine {
         ObjectNode srCopy = null;
 
         JsonNode identifierNode = payload.get("identifier");
-        List<ObjectNode> identifiersValidos = coletarItensValidos(identifierNode, "value");
+        List<ObjectNode> identifiersValidos = ServiceRequestValidator.coletarItensValidos(identifierNode, "value");
         if (identifiersValidos.isEmpty()) {
-            String id = textoNaoVazio(payload.get("id"));
+            String id = ServiceRequestValidator.textoNaoVazio(payload.get("id"));
             if (id != null) {
                 srCopy = (ObjectNode) payload.deepCopy();
                 // Alinha o fallback de id ao filtro por system exigido pelo mapeamento MVP.
@@ -80,7 +80,7 @@ public class MotorConversaoAdapter implements ConversionEngine {
         JsonNode codeNode = payload.get("code");
         if (codeNode != null && codeNode.isObject()) {
             JsonNode codingNode = codeNode.get("coding");
-            List<ObjectNode> codingsValidos = coletarItensValidos(codingNode, "code");
+            List<ObjectNode> codingsValidos = ServiceRequestValidator.coletarItensValidos(codingNode, "code");
             if (!codingsValidos.isEmpty()) {
                 if (!itemNoIndiceZeroValido(codingNode, "code")) {
                     if (srCopy == null) {
@@ -89,7 +89,7 @@ public class MotorConversaoAdapter implements ConversionEngine {
                     substituirPorItensValidos((ObjectNode) srCopy.get("code"), "coding", codingsValidos);
                 }
             } else {
-                String textCode = textoNaoVazio(codeNode.get("text"));
+                String textCode = ServiceRequestValidator.textoNaoVazio(codeNode.get("text"));
                 if (textCode != null) {
                     if (srCopy == null) {
                         srCopy = (ObjectNode) payload.deepCopy();
@@ -116,33 +116,13 @@ public class MotorConversaoAdapter implements ConversionEngine {
         }
     }
 
-    private List<ObjectNode> coletarItensValidos(JsonNode arrayNode, String campoObrigatorio) {
-        if (arrayNode == null || !arrayNode.isArray()) {
-            return List.of();
-        }
-        List<ObjectNode> validos = new ArrayList<>();
-        for (JsonNode item : arrayNode) {
-            if (item != null && item.isObject() && textoNaoVazio(item.get(campoObrigatorio)) != null) {
-                validos.add((ObjectNode) item);
-            }
-        }
-        return validos;
-    }
-
     private boolean itemNoIndiceZeroValido(JsonNode arrayNode, String campoObrigatorio) {
         if (arrayNode == null || !arrayNode.isArray() || arrayNode.isEmpty()) {
             return false;
         }
         JsonNode primeiro = arrayNode.get(0);
-        return primeiro != null && primeiro.isObject() && textoNaoVazio(primeiro.get(campoObrigatorio)) != null;
-    }
-
-    private String textoNaoVazio(JsonNode node) {
-        if (node == null || node.isNull() || node.isMissingNode() || !node.isString()) {
-            return null;
-        }
-        String texto = node.asText();
-        return texto.isBlank() ? null : texto;
+        return primeiro != null && primeiro.isObject()
+                && ServiceRequestValidator.textoNaoVazio(primeiro.get(campoObrigatorio)) != null;
     }
 
     @Override

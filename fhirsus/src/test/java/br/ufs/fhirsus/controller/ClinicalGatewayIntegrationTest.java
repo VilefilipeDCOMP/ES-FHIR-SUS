@@ -198,6 +198,34 @@ class ClinicalGatewayIntegrationTest {
         assertTrue(resultado.isSuccessful(), () -> resultado.getMessages().toString());
     }
 
+    @Test
+    void deveCorrelacionarBasedOnComIdentificadorValidoQuandoPrimeiroItemForIncompleto() throws Exception {
+        simularResultadoLaboratorio();
+        ObjectNode pedido = (ObjectNode) mapper.readTree(pedido(CODIGO_LOINC_MAPEADO));
+        pedido.remove("id");
+        var identifiers = pedido.putArray("identifier");
+        identifiers.addObject().put("system", "https://external.example");
+        identifiers.addObject()
+                .put("system", "https://clinica.example/identificadores/pedidos")
+                .put("value", "PED-001");
+
+        var resposta = enviar(pedido.toString())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entry[0].resource.resourceType").value("DiagnosticReport"))
+                .andExpect(jsonPath("$.entry[0].resource.basedOn[0].reference").doesNotExist())
+                .andExpect(jsonPath("$.entry[0].resource.basedOn[0].identifier.system")
+                        .value("https://clinica.example/identificadores/pedidos"))
+                .andExpect(jsonPath("$.entry[0].resource.basedOn[0].identifier.value").value("PED-001"))
+                .andReturn().getResponse();
+
+        verify(labClient).enviarPedidoLegado(
+                argThat(legado -> "PED-001".equals(legado.path("numeroPedido").asText())),
+                anyBoolean(),
+                anyLong());
+        var validacao = validador.validar(resposta.getContentAsString(), "Bundle");
+        assertTrue(validacao.isSuccessful(), () -> validacao.getMessages().toString());
+    }
+
     private void verificarFluxoValidoComConfiguracaoAtiva() throws Exception {
         simularResultadoLaboratorio();
         var resposta = enviar(pedido(CODIGO_LOINC_MAPEADO))

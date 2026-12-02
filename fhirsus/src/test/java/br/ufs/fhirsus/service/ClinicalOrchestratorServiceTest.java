@@ -16,6 +16,7 @@ import tools.jackson.databind.node.ObjectNode;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ClinicalOrchestratorServiceTest {
@@ -415,5 +416,42 @@ class ClinicalOrchestratorServiceTest {
             }
         }
         assertTrue(temPacienteNoBundle, "O paciente contido deve ser adicionado como entrada do Bundle de saída");
+    }
+
+    @Test
+    @DisplayName("P2: Deve correlacionar DiagnosticReport.basedOn com o identifier válido após item incompleto")
+    void devePreservarIdentificadorValidoNoBasedOnQuandoPrimeiroIdentifierForIncompleto() {
+        ObjectNode laudo = mapper.createObjectNode();
+        laudo.put("status_execucao", "CONCLUIDO");
+        laudo.put("codigo_pedido", "PED-001");
+        laudo.putArray("laudo_itens").addObject()
+                .put("codigo_analise", "EXAME-001")
+                .put("resultado_valor", "95 mg/dL");
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenReturn(laudo);
+
+        JsonNode pedidoSemId = mapper.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "identifier": [
+                    {"system": "https://external.example"},
+                    {"system": "https://clinica.example/identificadores/pedidos", "value": "PED-001"}
+                  ],
+                  "status": "active",
+                  "intent": "order",
+                  "code": {"coding": [{"code": "GLICOSE-01"}]}
+                }
+                """);
+
+        ObjectNode bundleRetorno = service.processarFluxoCompleto(pedidoSemId);
+
+        verify(labClient).enviarPedidoLegado(
+                argThat(pedido -> "PED-001".equals(pedido.path("numeroPedido").asText())),
+                anyBoolean(),
+                anyLong());
+
+        JsonNode basedOn = bundleRetorno.at("/entry/0/resource/basedOn/0");
+        assertFalse(basedOn.has("reference"));
+        assertEquals("https://clinica.example/identificadores/pedidos", basedOn.at("/identifier/system").asText());
+        assertEquals("PED-001", basedOn.at("/identifier/value").asText());
     }
 }

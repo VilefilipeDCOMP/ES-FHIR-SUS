@@ -9,6 +9,10 @@ import ca.uhn.fhir.validation.ValidationResult;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.util.ArrayList;
+import java.util.List;
 
 
 /**
@@ -172,37 +176,47 @@ public class ServiceRequestValidator {
     }
 
     private String extrairNumeroPedido(JsonNode sr) {
-        String valorIdentifier = primeiroTextoValido(sr.path("identifier"), "value");
-        if (valorIdentifier != null) {
-            return valorIdentifier;
+        ObjectNode item = primeiroItemValido(sr.path("identifier"), "value");
+        if (item != null) {
+            return textoNaoVazio(item.path("value"));
         }
         return textoNaoVazio(sr.path("id"));
     }
 
     private String extrairCodigoExame(JsonNode sr) {
-        String codigo = primeiroTextoValido(sr.path("code").path("coding"), "code");
-        if (codigo != null) {
-            return codigo;
+        ObjectNode item = primeiroItemValido(sr.path("code").path("coding"), "code");
+        if (item != null) {
+            return textoNaoVazio(item.path("code"));
         }
         return textoNaoVazio(sr.path("code").path("text"));
     }
 
-    private String primeiroTextoValido(JsonNode arrayNode, String campo) {
-        if (!arrayNode.isArray()) {
+    public static ObjectNode primeiroItemValido(JsonNode arrayNode, String campo) {
+        if (arrayNode == null || !arrayNode.isArray()) {
             return null;
         }
         for (JsonNode item : arrayNode) {
-            if (item != null && item.isObject()) {
-                String valor = textoNaoVazio(item.path(campo));
-                if (valor != null) {
-                    return valor;
-                }
+            if (item != null && item.isObject() && textoNaoVazio(item.path(campo)) != null) {
+                return (ObjectNode) item;
             }
         }
         return null;
     }
 
-    private String textoNaoVazio(JsonNode node) {
+    public static List<ObjectNode> coletarItensValidos(JsonNode arrayNode, String campo) {
+        if (arrayNode == null || !arrayNode.isArray()) {
+            return List.of();
+        }
+        List<ObjectNode> validos = new ArrayList<>();
+        for (JsonNode item : arrayNode) {
+            if (item != null && item.isObject() && textoNaoVazio(item.path(campo)) != null) {
+                validos.add((ObjectNode) item);
+            }
+        }
+        return validos;
+    }
+
+    public static String textoNaoVazio(JsonNode node) {
         if (node == null || node.isNull() || node.isMissingNode() || !node.isString()) {
             return null;
         }
