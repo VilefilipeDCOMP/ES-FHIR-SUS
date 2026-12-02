@@ -122,6 +122,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
     });
     expect(erroInterno.sucesso).toBe(false);
     expect(erroInterno.erros[0]!.local).toBe('ERRO_INTERNO');
+    expect(erroInterno.erros[0]!.motivo).toBe('Operação não concluída; nada foi salvo');
   });
 
   it('sinaliza aviso explícito quando /api/config/testar responde 404 e cai no simulador local', async () => {
@@ -137,6 +138,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
     });
 
     expect(previa.sucesso).toBe(true);
+    expect(previa.origem).toBe('PREVIA_LOCAL');
     expect(previa.payloadSaida).toEqual({
       numeroPedido: 'PED-001',
       codigoExame: 'LAB-042',
@@ -145,5 +147,57 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
     expect(previa.avisos.some((a) => a.severidade === 'AVISO' && a.motivo.includes('404'))).toBe(
       true
     );
+  });
+
+  it('identifica origem MOTOR quando /api/config/testar responde 200 e expõe erro legível em falha 500', async () => {
+    const saidaMotor = {
+      numeroPedido: 'PED-001',
+      codigoExame: 'LAB-042',
+      origem: 'CLINICA_DEMO',
+    };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valido: true,
+          erros: [],
+          resultado: saidaMotor,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const real = await httpMappingApi.testarConversao({
+      config: CONFIG_INICIAL_SINTETICA,
+      recurso: 'ServiceRequest',
+      sentido: 'FHIR_PARA_LEGADO',
+      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+    });
+
+    expect(real.sucesso).toBe(true);
+    expect(real.origem).toBe('MOTOR');
+    expect(real.payloadSaida).toEqual(saidaMotor);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          erro: 'FALHA_MOTOR',
+          mensagem: 'Motor indisponível ao processar o rascunho.',
+        }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const falha = await httpMappingApi.testarConversao({
+      config: CONFIG_INICIAL_SINTETICA,
+      recurso: 'ServiceRequest',
+      sentido: 'FHIR_PARA_LEGADO',
+      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+    });
+
+    expect(falha.sucesso).toBe(false);
+    expect(falha.erros[0]).toMatchObject({
+      local: 'FALHA_MOTOR',
+      motivo: 'Motor indisponível ao processar o rascunho.',
+    });
   });
 });

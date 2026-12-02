@@ -625,4 +625,47 @@ describe('Integração de Workspace (App.tsx)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
     expect(screen.getByRole('heading', { name: 'Como configurar um mapeamento' })).toBeInTheDocument();
   });
+
+  it('exibe selo de Prévia local ou Motor real no Testar, preserva a versão ativa e trata falha de rede', async () => {
+    const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao');
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar exemplo de Observation no rascunho' }));
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+    const cardPrevia = within(await screen.findByRole('status'));
+    expect(cardPrevia.getByText('Prévia local')).toBeInTheDocument();
+    expect(cardPrevia.getByText('Ver saída convertida do teste')).toBeInTheDocument();
+    expect(salvar).not.toHaveBeenCalled();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    vi.spyOn(mappingGateway, 'testarConversao').mockResolvedValueOnce({
+      acao: 'TESTAR',
+      sucesso: true,
+      timestamp: new Date().toISOString(),
+      mensagemResumo: 'Teste de conversão concluído com sucesso pelo motor.',
+      erros: [],
+      avisos: [],
+      payloadSaida: OBSERVATION_FHIR_GUIA,
+      origem: 'MOTOR',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+    const cardMotor = within(await screen.findByRole('status'));
+    expect(await cardMotor.findByText('Motor real')).toBeInTheDocument();
+    expect(salvar).not.toHaveBeenCalled();
+
+    vi.spyOn(mappingGateway, 'testarConversao').mockRejectedValueOnce(new Error('NetworkError'));
+    fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+    const cardErro = within(await screen.findByRole('status'));
+    expect(await cardErro.findByText('Falha ao executar teste de conversão.')).toBeInTheDocument();
+    expect(cardErro.getByText('Servidor indisponível ou erro de rede.')).toBeInTheDocument();
+    expect(salvar).not.toHaveBeenCalled();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+  });
 });
