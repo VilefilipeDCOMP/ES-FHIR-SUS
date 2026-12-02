@@ -290,7 +290,7 @@ class ClinicalOrchestratorServiceTest {
         ConversionEngine engine = mock(ConversionEngine.class);
         when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
         when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
-                .thenReturn(mapper.createObjectNode());
+                .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport"));
         when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(mapper.createObjectNode().put("valueBoolean", true).put("valueInteger", 1));
 
@@ -334,7 +334,7 @@ class ClinicalOrchestratorServiceTest {
         ConversionEngine engine = mock(ConversionEngine.class);
         when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
         when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
-                .thenReturn(mapper.createObjectNode());
+                .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport"));
         ObjectNode obsComValorCustomizado = mapper.createObjectNode();
         obsComValorCustomizado.putObject("valueQuantity").put("value", 150.0);
         when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))

@@ -12,7 +12,6 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -26,7 +25,6 @@ import tools.jackson.databind.node.ObjectNode;
 public class MotorConversaoAdapter implements ConversionEngine {
 
     private static final Logger log = LoggerFactory.getLogger(MotorConversaoAdapter.class);
-    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
 
     private final MotorConversao motorConversao;
     private final ConfigService configService;
@@ -38,18 +36,11 @@ public class MotorConversaoAdapter implements ConversionEngine {
 
     @Override
     public ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido) {
-        if ("DiagnosticReport".equalsIgnoreCase(recurso)) {
-            return construirDiagnosticReport();
-        }
         return converter(payload, recurso, sentido, obterConfiguracaoAtiva());
     }
 
     @Override
     public ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido, MapeamentoConfig configuracao) {
-        if ("DiagnosticReport".equalsIgnoreCase(recurso)) {
-            return construirDiagnosticReport();
-        }
-
         JsonNode payloadParaMotor = normalizarPayload(payload, recurso, sentido);
 
         log.info("[MOTOR OFICIAL] Delegando para o MotorConversao oficial para '{}' no sentido {}", recurso, sentido);
@@ -88,21 +79,6 @@ public class MotorConversaoAdapter implements ConversionEngine {
             }
         }
         return payload;
-    }
-
-    private ObjectNode construirDiagnosticReport() {
-        ObjectNode dr = JSON_MAPPER.createObjectNode();
-        dr.put("resourceType", "DiagnosticReport");
-        dr.put("status", "final");
-
-        ObjectNode codeNode = dr.putObject("code");
-        ArrayNode codingArr = codeNode.putArray("coding");
-        ObjectNode codingItem = codingArr.addObject();
-        codingItem.put("system", "https://clinica.example/codigos/laudos");
-        codingItem.put("code", "LAUDO-PADRAO-P3");
-        codingItem.put("display", "Relatório de Resultados Laboratoriais P3");
-
-        return dr;
     }
 
     @Override

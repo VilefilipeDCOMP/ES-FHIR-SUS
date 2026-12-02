@@ -72,9 +72,59 @@
           "obrigatorio": false
         }
       ]
+    },
+    {
+      "recurso": "DiagnosticReport",
+      "toLegado": [],
+      "toFHIR": [
+        {
+          "caminhoDestino": "resourceType",
+          "tipoConversao": "CONSTANTE",
+          "parametroConversao": "DiagnosticReport",
+          "obrigatorio": true
+        },
+        {
+          "caminhoOrigem": "$.numero_protocolo_lab",
+          "caminhoDestino": "identifier[0].value",
+          "tipoConversao": "DIRETA",
+          "parametroConversao": null,
+          "obrigatorio": false
+        },
+        {
+          "caminhoOrigem": "$.status_execucao",
+          "caminhoDestino": "status",
+          "tipoConversao": "DOMINIO",
+          "parametroConversao": "status_laudo",
+          "obrigatorio": true
+        },
+        {
+          "caminhoDestino": "code.coding[0].system",
+          "tipoConversao": "CONSTANTE",
+          "parametroConversao": "https://clinica.example/codigos/laudos",
+          "obrigatorio": true
+        },
+        {
+          "caminhoDestino": "code.coding[0].code",
+          "tipoConversao": "CONSTANTE",
+          "parametroConversao": "LAUDO-PADRAO-P3",
+          "obrigatorio": true
+        },
+        {
+          "caminhoDestino": "code.coding[0].display",
+          "tipoConversao": "CONSTANTE",
+          "parametroConversao": "Relatório de Resultados Laboratoriais P3",
+          "obrigatorio": true
+        }
+      ]
     }
   ],
   "dominios": [
+    {
+      "nome": "status_laudo",
+      "equivalencia": {
+        "CONCLUIDO": "final"
+      }
+    },
     {
       "nome": "exames_clinica_para_lab",
       "equivalencia": {

@@ -46,9 +46,21 @@ paths:
                 $ref: '#/components/schemas/OperationOutcome'
         '422':
           description: >-
-            Recurso semanticamente inválido, campos obrigatórios ausentes ou código sem equivalência
-            no mapeamento ativo. Código sem equivalência na ida ou na volta retorna
+            Recurso semanticamente inválido, campos obrigatórios ausentes ou falha de conversão.
+            Código sem equivalência na ida ou na volta retorna
             issue.code `not-supported` e o diagnóstico `CODIGO_SEM_EQUIVALENCIA`.
+            Mapeamento ausente retorna issue.code `processing` e o diagnóstico `MAPEAMENTO_INEXISTENTE`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '500':
+          description: >-
+            A saída clínica gerada pelo mapeamento não atende ao contrato FHIR R4.
+            Retorna um OperationOutcome com issue.code `exception`.
           content:
             application/json:
               schema:

@@ -104,7 +104,7 @@ export const EXEMPLOS_FHIR_SINTETICOS: Record<RecursoFhir, Record<string, unknow
 };
 
 /**
- * configuração sintética oficial idêntica à fixture fhirsus/src/test/resources/mapeamento-p3-sintetico.json
+ * Configuração sintética alinhada ao recurso mapeamento-p3-sintetico.json do backend.
  */
 export const CONFIG_INICIAL_SINTETICA: MapeamentoConfig = {
   mapeamentos: [
@@ -181,8 +181,56 @@ export const CONFIG_INICIAL_SINTETICA: MapeamentoConfig = {
         },
       ],
     },
+    {
+      recurso: 'DiagnosticReport',
+      toLegado: [],
+      toFHIR: [
+        {
+          caminhoDestino: 'resourceType',
+          tipoConversao: 'CONSTANTE',
+          parametroConversao: 'DiagnosticReport',
+          obrigatorio: true,
+        },
+        {
+          caminhoOrigem: '$.numero_protocolo_lab',
+          caminhoDestino: 'identifier[0].value',
+          tipoConversao: 'DIRETA',
+          parametroConversao: null,
+          obrigatorio: false,
+        },
+        {
+          caminhoOrigem: '$.status_execucao',
+          caminhoDestino: 'status',
+          tipoConversao: 'DOMINIO',
+          parametroConversao: 'status_laudo',
+          obrigatorio: true,
+        },
+        {
+          caminhoDestino: 'code.coding[0].system',
+          tipoConversao: 'CONSTANTE',
+          parametroConversao: 'https://clinica.example/codigos/laudos',
+          obrigatorio: true,
+        },
+        {
+          caminhoDestino: 'code.coding[0].code',
+          tipoConversao: 'CONSTANTE',
+          parametroConversao: 'LAUDO-PADRAO-P3',
+          obrigatorio: true,
+        },
+        {
+          caminhoDestino: 'code.coding[0].display',
+          tipoConversao: 'CONSTANTE',
+          parametroConversao: 'Relatório de Resultados Laboratoriais P3',
+          obrigatorio: true,
+        },
+      ],
+    },
   ],
   dominios: [
+    {
+      nome: 'status_laudo',
+      equivalencia: { CONCLUIDO: 'final' },
+    },
     {
       nome: 'exames_clinica_para_lab',
       equivalencia: {

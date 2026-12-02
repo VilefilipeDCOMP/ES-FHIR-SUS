@@ -9,6 +9,8 @@ import br.ufs.fhirsus.validacao.ValidadorFhir;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -166,6 +168,72 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
     }
 
     @Test
+    void deveAlterarLaudoAoAtivarRegraEPreservarReferenciasFhir() throws Exception {
+        simularLaudoSintetico();
+        ObjectNode pedido = (ObjectNode) json.readTree(lerFixture("fixtures/solicitacao-bundle-entrada.json"));
+        ((ObjectNode) pedido.at("/entry/0/resource/code/coding/0"))
+                .put("system", "http://loinc.org")
+                .put("code", "2345-7");
+
+        assertThat(ativarConfiguracao(ConfiguracaoSinteticaTeste.conteudo())).isEqualTo(1);
+        HttpResponse<String> primeira = postJson("/api/v1/clinical/requests", pedido.toString(), FHIR_JSON);
+        verificarLaudoCorrelacionado(primeira, pedido, "Conclusão do laboratório sintético.");
+
+        String novaConfig = configuracaoMvpComRegraConstanteDeLaudo("conclusion", "Conclusão da nova regra.");
+        assertThat(ativarConfiguracao(novaConfig)).isEqualTo(2);
+        HttpResponse<String> segunda = postJson("/api/v1/clinical/requests", pedido.toString(), FHIR_JSON);
+        verificarLaudoCorrelacionado(segunda, pedido, "Conclusão da nova regra.");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "status,status-invalido,status",
+            "resourceType,Observation,DiagnosticReport"
+    })
+    void deveRejeitarLaudoInvalidadoPelaRegraAtivaERecuperar(
+            String destino, String valor, String diagnostico) throws Exception {
+        simularLaudoSintetico();
+        String pedido = json.readTree(lerFixture("fixtures/exemplos-mapeamento-mvp.json"))
+                .at("/ServiceRequest/fhir").toString();
+        String invalida = configuracaoMvpComRegraConstanteDeLaudo(destino, valor);
+        assertThat(ativarConfiguracao(invalida)).isEqualTo(1);
+
+        HttpResponse<String> rejeicao = postJson("/api/v1/clinical/requests", pedido, FHIR_JSON);
+        assertThat(rejeicao.statusCode()).as("Corpo recebido: %s", rejeicao.body()).isEqualTo(500);
+        JsonNode erro = json.readTree(rejeicao.body());
+        assertThat(erro.path("resourceType").asText()).isEqualTo("OperationOutcome");
+        assertThat(erro.at("/issue/0/code").asText()).isEqualTo("exception");
+        assertThat(erro.at("/issue/0/diagnostics").asText()).contains(diagnostico);
+        assertThat(erro.has("entry")).isFalse();
+        assertThat(validador.validar(rejeicao.body(), "OperationOutcome").isSuccessful()).isTrue();
+
+        assertThat(ativarConfiguracao(ConfiguracaoSinteticaTeste.conteudo())).isEqualTo(2);
+        verificarBundleComCodigoObservacao(postJson("/api/v1/clinical/requests", pedido, FHIR_JSON), "2345-7");
+    }
+
+    @Test
+    void deveRejeitarConfiguracaoAtivaSemMapeamentoDoLaudo() throws Exception {
+        simularLaudoSintetico();
+        JsonNode ativaSemLaudo = json.readTree(ConfiguracaoSinteticaTeste.conteudo());
+        ArrayNode mapeamentos = (ArrayNode) ativaSemLaudo.path("mapeamentos");
+        for (int i = 0; i < mapeamentos.size(); i++) {
+            if ("DiagnosticReport".equals(mapeamentos.get(i).path("recurso").asText())) {
+                mapeamentos.remove(i);
+                break;
+            }
+        }
+        assertThat(ativarConfiguracao(ativaSemLaudo.toString())).isEqualTo(1);
+        String pedido = json.readTree(lerFixture("fixtures/exemplos-mapeamento-mvp.json"))
+                .at("/ServiceRequest/fhir").toString();
+        HttpResponse<String> rejeicao = postJson("/api/v1/clinical/requests", pedido, FHIR_JSON);
+        assertThat(rejeicao.statusCode()).as("Corpo recebido: %s", rejeicao.body()).isEqualTo(422);
+        JsonNode erro = json.readTree(rejeicao.body());
+        assertThat(erro.path("resourceType").asText()).isEqualTo("OperationOutcome");
+        assertThat(erro.at("/issue/0/code").asText()).isEqualTo("processing");
+        assertThat(erro.at("/issue/0/diagnostics").asText()).contains("MAPEAMENTO_INEXISTENTE", "DiagnosticReport");
+    }
+
+    @Test
     void devePreservarConfiguracaoAtivaEFluxoClinicoQuandoSalvamentoInvalidoFalhar() throws Exception {
         HttpResponse<String> salvamentoV1 = postJson(
                 "/api/config", configuracaoSintetica("EXAME-CI-01", "EXAME-CI-V1"), JSON_MEDIA_TYPE);
@@ -281,8 +349,34 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
         return configuracao.toString();
     }
 
+    private String configuracaoMvpComRegraConstanteDeLaudo(String destino, String valor) {
+        JsonNode configuracao = json.readTree(ConfiguracaoSinteticaTeste.conteudo());
+        for (JsonNode mapeamento : configuracao.path("mapeamentos")) {
+            if (!"DiagnosticReport".equals(mapeamento.path("recurso").asText())) {
+                continue;
+            }
+            for (JsonNode regra : mapeamento.path("toFHIR")) {
+                if (destino.equals(regra.path("caminhoDestino").asText())) {
+                    ObjectNode regraAtualizada = (ObjectNode) regra;
+                    regraAtualizada.remove("caminhoOrigem");
+                    regraAtualizada.put("tipoConversao", "CONSTANTE").put("parametroConversao", valor);
+                    return configuracao.toString();
+                }
+            }
+        }
+        throw new IllegalArgumentException("Regra de laudo ausente na fixture: " + destino);
+    }
+
+    private void simularLaudoSintetico() {
+        doAnswer(chamada -> resultadoSintetico(chamada.getArgument(0)))
+                .when(labClient).enviarPedidoLegado(any(), anyBoolean(), anyLong());
+    }
+
     private ObjectNode resultadoSintetico(JsonNode pedidoLegado) {
-        ObjectNode resposta = json.createObjectNode();
+        ObjectNode resposta = json.createObjectNode()
+                .put("status_execucao", "CONCLUIDO")
+                .put("numero_protocolo_lab", "LAB-PROT-001")
+                .put("conclusao", "Conclusão do laboratório sintético.");
         ArrayNode itens = resposta.putArray("laudo_itens");
         String codigoLab = pedidoLegado.path("codigoExame").asText();
         for (double resultado : new double[]{92.4, 93.1}) {
@@ -301,6 +395,23 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
         assertThat(bundle.path("entry").size()).isEqualTo(3);
         assertThat(bundle.at("/entry/1/resource/method/text").asText()).isEqualTo(marcador);
         assertThat(bundle.at("/entry/2/resource/method/text").asText()).isEqualTo(marcador);
+    }
+
+    private void verificarLaudoCorrelacionado(HttpResponse<String> resposta, JsonNode entrada, String conclusao) {
+        verificarBundleComCodigoObservacao(resposta, "2345-7");
+        JsonNode bundle = json.readTree(resposta.body());
+        JsonNode laudo = bundle.at("/entry/0/resource");
+        assertThat(laudo.at("/identifier/0/value").asText()).isEqualTo("LAB-PROT-001");
+        assertThat(laudo.path("status").asText()).isEqualTo("final");
+        assertThat(laudo.at("/code/coding/0/code").asText()).isEqualTo("11502-2");
+        assertThat(laudo.path("conclusion").asText()).isEqualTo(conclusao);
+        assertThat(laudo.at("/basedOn/0/reference").asText()).isEqualTo(entrada.at("/entry/0/fullUrl").asText());
+        assertThat(laudo.at("/subject/reference").asText()).isEqualTo(entrada.at("/entry/1/fullUrl").asText());
+        assertThat(laudo.at("/basedOn/0/reference").asText()).isEqualTo(bundle.at("/entry/4/fullUrl").asText());
+        assertThat(laudo.at("/subject/reference").asText()).isEqualTo(bundle.at("/entry/3/fullUrl").asText());
+        assertThat(laudo.path("result").size()).isEqualTo(2);
+        assertThat(laudo.at("/result/0/reference").asText()).isEqualTo(bundle.at("/entry/1/fullUrl").asText());
+        assertThat(laudo.at("/result/1/reference").asText()).isEqualTo(bundle.at("/entry/2/fullUrl").asText());
     }
 
     private void verificarBundleComCodigoObservacao(HttpResponse<String> resposta, String codigoEsperado) {
@@ -328,106 +439,16 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
     }
 
     private String configuracaoSintetica(String codigoClinicaEntrada, String codigoClinicaSaida) {
-        return """
-                {
-                  "mapeamentos": [
-                    {
-                      "recurso": "ServiceRequest",
-                      "toLegado": [
-                        {
-                          "caminhoOrigem": "$.identifier[0].value",
-                          "caminhoDestino": "numeroPedido",
-                          "tipoConversao": "DIRETA",
-                          "parametroConversao": null,
-                          "obrigatorio": true
-                        },
-                        {
-                          "caminhoOrigem": "$.code.coding[0].code",
-                          "caminhoDestino": "codigoExame",
-                          "tipoConversao": "DOMINIO",
-                          "parametroConversao": "exames_clinica_para_lab",
-                          "obrigatorio": true
-                        },
-                        {
-                          "caminhoDestino": "origem",
-                          "tipoConversao": "CONSTANTE",
-                          "parametroConversao": "CLINICA_CI",
-                          "obrigatorio": true
-                        }
-                      ],
-                      "toFHIR": []
-                    },
-                    {
-                      "recurso": "Observation",
-                      "toLegado": [
-                        {
-                          "caminhoOrigem": "$.code.coding[0].code",
-                          "caminhoDestino": "codigoExame",
-                          "tipoConversao": "DOMINIO",
-                          "parametroConversao": "exames_clinica_para_lab",
-                          "obrigatorio": true
-                        }
-                      ],
-                      "toFHIR": [
-                        {
-                          "caminhoDestino": "resourceType",
-                          "tipoConversao": "CONSTANTE",
-                          "parametroConversao": "Observation",
-                          "obrigatorio": true
-                        },
-                        {
-                          "caminhoDestino": "code.coding[0].system",
-                          "tipoConversao": "CONSTANTE",
-                          "parametroConversao": "https://clinica.example/codigos/exames",
-                          "obrigatorio": true
-                        },
-                        {
-                          "caminhoOrigem": "$.codigoExame",
-                          "caminhoDestino": "code.coding[0].code",
-                          "tipoConversao": "DOMINIO",
-                          "parametroConversao": "exames_lab_para_clinica",
-                          "obrigatorio": true
-                        },
-                        {
-                          "caminhoOrigem": "$.situacao",
-                          "caminhoDestino": "status",
-                          "tipoConversao": "DOMINIO",
-                          "parametroConversao": "status_lab_para_fhir",
-                          "obrigatorio": true
-                        },
-                        {
-                          "caminhoOrigem": "$.resultado",
-                          "caminhoDestino": "valueQuantity.value",
-                          "tipoConversao": "DIRETA",
-                          "parametroConversao": null,
-                          "obrigatorio": false
-                        }
-                      ]
-                    }
-                  ],
-                  "dominios": [
-                    {
-                      "nome": "exames_clinica_para_lab",
-                      "equivalencia": {
-                        "%s": "LAB-042"
-                      }
-                    },
-                    {
-                      "nome": "exames_lab_para_clinica",
-                      "equivalencia": {
-                        "LAB-042": "%s"
-                      }
-                    },
-                    {
-                      "nome": "status_lab_para_fhir",
-                      "equivalencia": {
-                        "LIBERADO": "final",
-                        "FINAL": "final"
-                      }
-                    }
-                  ]
-                }
-                """.formatted(codigoClinicaEntrada, codigoClinicaSaida);
+        JsonNode configuracao = json.readTree(ConfiguracaoSinteticaTeste.conteudoLegado());
+        for (JsonNode dominio : configuracao.path("dominios")) {
+            switch (dominio.path("nome").asText()) {
+                case "exames_clinica_para_lab" ->
+                        ((ObjectNode) dominio).putObject("equivalencia").put(codigoClinicaEntrada, "LAB-042");
+                case "exames_lab_para_clinica" ->
+                        ((ObjectNode) dominio).putObject("equivalencia").put("LAB-042", codigoClinicaSaida);
+            }
+        }
+        return configuracao.toString();
     }
 
     private HttpResponse<String> get(String caminho) throws IOException, InterruptedException {
