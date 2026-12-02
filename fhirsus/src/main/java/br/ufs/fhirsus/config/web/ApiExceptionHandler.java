@@ -31,7 +31,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> interno(Exception e) {
-        log.error("Falha inesperada", e);
+        log.error("Falha inesperada na configuração ({})", e.getClass().getSimpleName());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(Map.of("erro", "ERRO_INTERNO", "mensagem", "Operação não concluída; nada foi salvo"));
     }

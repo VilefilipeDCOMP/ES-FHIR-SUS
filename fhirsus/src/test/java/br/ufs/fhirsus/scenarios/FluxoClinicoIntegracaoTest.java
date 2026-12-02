@@ -4,8 +4,11 @@ import br.ufs.fhirsus.client.LabClientProperties;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.JsonNode;
@@ -21,6 +24,7 @@ import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 class FluxoClinicoIntegracaoTest {
 
@@ -48,6 +52,26 @@ class FluxoClinicoIntegracaoTest {
     @Test
     void deveEntregarBundleValidoDepoisDeConsultarLaboratorio() throws Exception {
         verificarBundleFinal(enviarPedido(pedido(carregarPedidoValido()).build()));
+    }
+
+    @Test
+    void deveRegistrarEtapasSemExporConteudoClinico(CapturedOutput logs) throws Exception {
+        String payload = carregarPedidoValido()
+                .replace("PED-001", "pedido-sintetico-privado")
+                .replace("PAC-001", "paciente-sintetico-privado");
+
+        HttpResponse<String> sucesso = enviarPedido(pedido(payload).build());
+        HttpResponse<String> falha = enviarPedido(pedido(payload)
+                .header("X-Simular-Falha-Lab", "true").build());
+
+        assertThat(sucesso.statusCode()).isEqualTo(200);
+        assertThat(sucesso.body()).contains("pedido-sintetico-privado", "paciente-sintetico-privado", "99 mg/dL");
+        verificarOperationOutcome(falha, 502);
+        assertThat(logs.getAll())
+                .contains("Entrada validada", "Conversao concluida", "RESPOSTA RECEBIDA DO LAB")
+                .doesNotContain("pedido-sintetico-privado", "paciente-sintetico-privado",
+                        "EXAME-001", "LAB-", "99 mg/dL", REFERENCIA_PEDIDO, REFERENCIA_PACIENTE,
+                        "codigo_pedido", "numero_protocolo_lab");
     }
 
     @Test

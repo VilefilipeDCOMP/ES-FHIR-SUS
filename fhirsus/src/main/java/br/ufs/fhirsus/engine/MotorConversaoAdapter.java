@@ -156,7 +156,7 @@ public class MotorConversaoAdapter implements ConversionEngine {
                     return ativa.get();
                 }
             } catch (Exception e) {
-                log.warn("[MOTOR ADAPTER] Erro ao consultar config ativa no banco: {}. Usando padrão sintético.", e.getMessage());
+                log.warn("[MOTOR ADAPTER] Erro ao consultar config ativa no banco ({}). Usando padrão sintético.", e.getClass().getSimpleName());
             }
         }
         return fallbackConfig;
@@ -169,7 +169,7 @@ public class MotorConversaoAdapter implements ConversionEngine {
                 return enriquecerConfiguracao(base);
             }
         } catch (Exception e) {
-            log.warn("[MOTOR ADAPTER] Não foi possível carregar /mapeamento-p3-sintetico.json: {}", e.getMessage());
+            log.warn("[MOTOR ADAPTER] Não foi possível carregar /mapeamento-p3-sintetico.json ({})", e.getClass().getSimpleName());
         }
         return null;
     }
