@@ -45,15 +45,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
         '422':
-          description: Recurso semanticamente inválido ou campos obrigatórios ausentes.
+          description: >-
+            Recurso semanticamente inválido, campos obrigatórios ausentes ou código sem equivalência
+            no mapeamento ativo. Código sem equivalência na ida ou na volta retorna
+            issue.code `not-supported` e o diagnóstico `CODIGO_SEM_EQUIVALENCIA`.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+            application/fhir+json:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
         '502':
           description: Falha ou indisponibilidade no laboratório simulado.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '503':
+          description: >-
+            Configuração ativa ausente retorna issue.code `processing` e o diagnóstico `SEM_CONFIG_ATIVA`.
+            Banco de configurações indisponível retorna issue.code `transient` e o diagnóstico
+            `BANCO_INDISPONIVEL`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+            application/fhir+json:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
         '504':

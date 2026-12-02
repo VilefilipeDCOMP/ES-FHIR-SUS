@@ -77,15 +77,29 @@
   "dominios": [
     {
       "nome": "exames_clinica_para_lab",
-      "equivalencia": { "EXAME-001": "LAB-042" }
+      "equivalencia": {
+        "EXAME-001": "LAB-042",
+        "GLICEMIA-01": "LAB-042",
+        "GLICOSE-01": "LAB-042"
+      }
     },
     {
       "nome": "exames_lab_para_clinica",
-      "equivalencia": { "LAB-042": "EXAME-001" }
+      "equivalencia": {
+        "LAB-042": "EXAME-001",
+        "EXAME-001": "EXAME-001",
+        "GLICOSE-01": "EXAME-001",
+        "GLICOSE": "GLICOSE",
+        "COLESTEROL-TOTAL": "COLESTEROL-TOTAL",
+        "HDL": "HDL"
+      }
     },
     {
       "nome": "status_lab_para_fhir",
-      "equivalencia": { "LIBERADO": "final" }
+      "equivalencia": {
+        "LIBERADO": "final",
+        "FINAL": "final"
+      }
     }
   ]
 }
