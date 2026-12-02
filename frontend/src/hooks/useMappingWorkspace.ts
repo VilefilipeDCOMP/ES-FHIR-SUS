@@ -761,7 +761,6 @@ export function useMappingWorkspace(
       const recursosComSaidaFhir = new Set(
         canonica.mapeamentos.filter((mapeamento) => mapeamento.toFHIR.length > 0).map(({ recurso }) => recurso)
       );
-      if (sentidoAtual === 'LEGADO_PARA_FHIR') recursosComSaidaFhir.add(recursoAtual);
       const pendencias = [...recursosComSaidaFhir].flatMap((recurso) =>
         avaliarPendenciasRecurso(canonica, recurso, 'LEGADO_PARA_FHIR', catalogoFhir[recurso].requisitos).avisosUx
           .map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }))
@@ -806,7 +805,7 @@ export function useMappingWorkspace(
     } finally {
       setCarregando(false);
     }
-  }, [catalogoFhir, draftConfig, gateway, recursoAtual, sentidoAtual]);
+  }, [catalogoFhir, draftConfig, gateway]);
 
   return {
     activeConfig,

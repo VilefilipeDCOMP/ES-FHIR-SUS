@@ -66,6 +66,10 @@ describe('Integração de Workspace (App.tsx)', () => {
     fireEvent.click(resultado.getByRole('button', { name: 'Fechar alerta' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
+    fireEvent.click(camposFhir.getByRole('button', { name: 'resourceType' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Valor constante' }), { target: { value: 'ServiceRequest' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar regra' }));
+
     fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
     const resultadoSalvar = within(await screen.findByRole('status'));
     expect(resultadoSalvar.getByText('Mapeie os campos obrigatórios antes de salvar.')).toBeInTheDocument();
@@ -84,6 +88,37 @@ describe('Integração de Workspace (App.tsx)', () => {
     const validacaoLegado = within(await screen.findByRole('status'));
     expect(validacaoLegado.getByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
     expect(validacaoLegado.queryByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).not.toBeInTheDocument();
+  });
+
+  it('permite salvar em LEGADO_PARA_FHIR quando o recurso não possui regras toFHIR e bloqueia quando há regras incompletas', async () => {
+    const salvarNoGateway = vi.spyOn(mappingGateway, 'salvarConfiguracao');
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    expect(screen.getByRole('combobox', { name: /Recurso FHIR/ })).toHaveValue('ServiceRequest');
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    const salvoServiceRequest = within(await screen.findByRole('status'));
+    expect(salvoServiceRequest.getByText(/Configuração salva no armazenamento local/i)).toBeInTheDocument();
+    expect(salvarNoGateway).toHaveBeenCalledTimes(1);
+    fireEvent.click(salvoServiceRequest.getByRole('button', { name: 'Fechar alerta' }));
+
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Patient' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    const salvoPatient = within(await screen.findByRole('status'));
+    expect(salvoPatient.getByText(/Configuração salva no armazenamento local/i)).toBeInTheDocument();
+    expect(salvarNoGateway).toHaveBeenCalledTimes(2);
+    fireEvent.click(salvoPatient.getByRole('button', { name: 'Fechar alerta' }));
+
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Observation' } });
+    fireEvent.click(screen.getByRole('button', { name: /Traduzir código por tabela.*status/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conexão' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    const erroObservation = within(await screen.findByRole('status'));
+    expect(erroObservation.getByText('Mapeie os campos obrigatórios antes de salvar.')).toBeInTheDocument();
+    expect(erroObservation.getByText('status', { selector: 'code' })).toBeInTheDocument();
+    expect(salvarNoGateway).toHaveBeenCalledTimes(2);
   });
 
   it('importa a fixture completa na Prévia do mapeamento sem pendências de cobertura FHIR', async () => {
