@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -44,18 +45,36 @@ public class ConfigValidator {
         for (int i = 0; i < c.dominios().size(); i++) {
             DominioValores d = c.dominios().get(i);
             String p = "dominios[" + i + "]";
-            if (vazio(d.nome())) {
-                erros.add(new ErroValidacao(p + ".nome", "obrigatório"));
+            if (d == null) {
+                erros.add(new ErroValidacao(p, "obrigatório"));
                 continue;
             }
-            if (!nomes.add(d.nome())) {
+            if (vazio(d.nome())) {
+                erros.add(new ErroValidacao(p + ".nome", "obrigatório"));
+            } else if (!nomes.add(d.nome())) {
                 erros.add(new ErroValidacao(p + ".nome", "duplicado: " + d.nome()));
             }
-            if (d.equivalencia().isEmpty()) {
-                erros.add(new ErroValidacao(p + ".equivalencia", "deve ter ao menos 1 entrada"));
-            }
+            validarEquivalencias(d, p + ".equivalencia", erros);
         }
         return nomes;
+    }
+
+    private void validarEquivalencias(DominioValores d, String p, List<ErroValidacao> erros) {
+        if (d.equivalencia().isEmpty()) {
+            erros.add(new ErroValidacao(p, "deve ter ao menos 1 entrada"));
+            return;
+        }
+        for (Map.Entry<String, String> entrada : d.equivalencia().entrySet()) {
+            String chave = entrada.getKey();
+            String valor = entrada.getValue();
+            if (vazio(chave)) {
+                erros.add(new ErroValidacao(p, "chave de equivalência não pode ser nula ou em branco"));
+            }
+            if (vazio(valor)) {
+                String campoValor = vazio(chave) ? p : p + "." + chave;
+                erros.add(new ErroValidacao(campoValor, "valor de equivalência não pode ser nulo ou em branco"));
+            }
+        }
     }
 
     private void validarMapeamento(Mapeamento m, String p, Set<String> vistos, Set<String> dominios,
