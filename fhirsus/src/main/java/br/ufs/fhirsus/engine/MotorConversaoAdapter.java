@@ -38,16 +38,22 @@ public class MotorConversaoAdapter implements ConversionEngine {
 
     @Override
     public ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido) {
-        // Se for o recurso envelope DiagnosticReport, monta o cabeçalho FHIR R4 correspondente
+        if ("DiagnosticReport".equalsIgnoreCase(recurso)) {
+            return construirDiagnosticReport();
+        }
+        return converter(payload, recurso, sentido, obterConfiguracaoAtiva());
+    }
+
+    @Override
+    public ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido, MapeamentoConfig configuracao) {
         if ("DiagnosticReport".equalsIgnoreCase(recurso)) {
             return construirDiagnosticReport();
         }
 
         JsonNode payloadParaMotor = normalizarPayload(payload, recurso, sentido);
 
-        MapeamentoConfig config = obterConfiguracaoAtiva();
         log.info("[MOTOR OFICIAL] Delegando para o MotorConversao oficial para '{}' no sentido {}", recurso, sentido);
-        return motorConversao.converter(payloadParaMotor, recurso, sentido, config);
+        return motorConversao.converter(payloadParaMotor, recurso, sentido, configuracao);
     }
 
     private JsonNode normalizarPayload(JsonNode payload, String recurso, SentidoConversao sentido) {
@@ -99,6 +105,7 @@ public class MotorConversaoAdapter implements ConversionEngine {
         return dr;
     }
 
+    @Override
     public MapeamentoConfig obterConfiguracaoAtiva() {
         try {
             return configService.ativaComoModelo()
