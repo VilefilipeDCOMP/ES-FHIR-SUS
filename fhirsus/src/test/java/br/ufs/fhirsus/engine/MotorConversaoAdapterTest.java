@@ -97,13 +97,13 @@ class MotorConversaoAdapterTest {
     }
 
     @Test
-    @DisplayName("Deve construir cabeçalho do recurso envelope DiagnosticReport de forma resiliente")
-    void deveConstruirDiagnosticReportResiliente() throws Exception {
+    @DisplayName("Deve aplicar as regras ativas ao DiagnosticReport")
+    void deveMapearDiagnosticReportComRegrasDoMvp() throws Exception {
         JsonNode respostaLab = JSON.readTree("""
                 {
-                  "status_execucao": "CONCLUIDO",
+                  "status_execucao": "PARCIAL",
                   "numero_protocolo_lab": "LAB-12345",
-                  "codigo_pedido": "PED-001"
+                  "conclusao": "Resultado sintético em análise."
                 }
                 """);
 
@@ -111,7 +111,10 @@ class MotorConversaoAdapterTest {
 
         assertNotNull(report);
         assertEquals("DiagnosticReport", report.path("resourceType").asText());
-        assertEquals("final", report.path("status").asText());
+        assertEquals("partial", report.path("status").asText());
+        assertEquals("LAB-12345", report.at("/identifier/0/value").asText());
+        assertEquals("11502-2", report.at("/code/coding/0/code").asText());
+        assertEquals("Resultado sintético em análise.", report.path("conclusion").asText());
         assertFalse(report.has("basedOn"));
     }
 

@@ -3,7 +3,7 @@
 **Frente:** API / Gateway · **Responsável:** Bruno Carvalho Santana Rocha (@BrunocsRocha)  
 **Data da Execução:** 22/11/2026 · **Ambiente:** Java 21 / Spring Boot 4.0.10 / Maven 3.9  
 
-[Aceite da CONV-01 no P4](#aceite-da-conv-01-no-p4) · [Evidência da CONV-02 no P4](#evidência-da-conv-02-no-p4)
+[Aceite da CONV-01 no P4](#aceite-da-conv-01-no-p4) · [Evidência da CONV-02 no P4](#evidência-da-conv-02-no-p4) · [Evidência da CONV-03 no P4](#evidência-da-conv-03-no-p4)
 
 ---
 
@@ -142,3 +142,18 @@ Em 02/12/2026, o [teste de integração da troca de versão](../fhirsus/src/test
 
 - `mvn -o -B -pl fhirsus verify` executou **286 testes**, com zero falhas, erros ou testes ignorados.
 - O cenário de troca também passou isoladamente no PostgreSQL 18.6 local, após a aplicação das migrações V1 e V2.
+
+## Evidência da CONV-03 no P4
+
+A branch `feature/laudo-por-regras`, baseada em `2b63651`, gera o `DiagnosticReport` com as regras `toFHIR` da configuração capturada no início da requisição. O Gateway vincula o laudo ao pedido, ao paciente e às observações e valida o Bundle com HAPI FHIR R4.
+
+Em 02/12/2026, os [testes HTTP da CONV-03](../fhirsus/src/test/java/br/ufs/fhirsus/scenarios/FluxoConfiguracaoClinicaIntegracaoTest.java) ativaram a fixture sintética do MVP e uma segunda versão com uma regra diferente para `conclusion`. A mesma entrada retornou `200` nos dois casos, com a conclusão correspondente à regra ativa e as mesmas relações entre os recursos. O teste também verificou o identificador do laboratório, o status e o código do laudo.
+
+| Cenário de erro | Resposta |
+|---|---|
+| Regra gera status inválido ou recurso de outro tipo | `500` com `OperationOutcome` e `issue.code` igual a `exception`. A requisição válida seguinte retorna `200` após ativar uma regra válida. |
+| Configuração ativa sem `DiagnosticReport.toFHIR` | `422` com `OperationOutcome` e diagnóstico `MAPEAMENTO_INEXISTENTE`. Para gerar o laudo, publique uma versão da configuração com as regras de `DiagnosticReport.toFHIR`. |
+
+- `mvn -o -B -pl fhirsus verify` executou **290 testes** com zero falhas, erros ou testes ignorados.
+- Os quatro cenários HTTP da CONV-03 também passaram no PostgreSQL 18.6 local após as migrações V1 e V2.
+- `npm run check` concluiu a checagem do frontend com **52 testes aprovados** em Node 24.22.3. O teste de contrato validou a paridade da configuração sintética da demo entre o frontend e o backend.

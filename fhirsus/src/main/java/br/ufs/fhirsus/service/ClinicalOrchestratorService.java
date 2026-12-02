@@ -148,6 +148,11 @@ public class ClinicalOrchestratorService {
         // 1. Converte e enriquece DiagnosticReport
         ObjectNode diagnosticReport = conversionEngine.converter(
                 respostaLab, "DiagnosticReport", SentidoConversao.TO_FHIR, configuracao);
+        if (!"DiagnosticReport".equals(diagnosticReport.path("resourceType").asText())) {
+            throw new InvalidClinicalOutputException(
+                    "O mapeamento do laudo deve gerar um DiagnosticReport.",
+                    "Bundle.entry[0].resource.resourceType");
+        }
         diagnosticReport.put("id", uuidReport.replace("urn:uuid:", ""));
         if (input.subject() != null && input.subject().isObject()) {
             diagnosticReport.set("subject", input.subject().deepCopy());

@@ -109,7 +109,11 @@ class ClinicalGatewayIntegrationTest {
     void deveRejeitarCodigoLaboratorialSemEquivalenciaERecuperarNaProximaRequisicao() throws Exception {
         when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
                 .thenReturn(mapper.readTree("""
-                        {"laudo_itens":[{"codigoExame":"LAB-LOCAL","situacao":"LIBERADO","resultado":42.5}]}
+                        {
+                          "status_execucao":"CONCLUIDO",
+                          "numero_protocolo_lab":"LAB-PROT-001",
+                          "laudo_itens":[{"codigoExame":"LAB-LOCAL","situacao":"LIBERADO","resultado":42.5}]
+                        }
                         """));
 
         verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 422, "not-supported")
@@ -212,7 +216,9 @@ class ClinicalGatewayIntegrationTest {
     private void simularResultadoLaboratorio() {
         when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenAnswer(chamada -> {
             ObjectNode pedido = chamada.getArgument(0);
-            ObjectNode resposta = mapper.createObjectNode();
+            ObjectNode resposta = mapper.createObjectNode()
+                    .put("status_execucao", "CONCLUIDO")
+                    .put("numero_protocolo_lab", "LAB-PROT-001");
             resposta.putArray("laudo_itens").addObject()
                     .put("codigoExame", pedido.path("codigoExame").asText())
                     .put("situacao", "LIBERADO")
