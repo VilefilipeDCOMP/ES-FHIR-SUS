@@ -117,7 +117,7 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/clinical/reque
 
 ## Integração contínua e fluxo de branches
 
-- **Fluxo de branches (`.github/workflows/validate-branch-flow.yml`):** aceita PRs `feature/* -> dev` e `dev -> main` (mesmo repositório).
+- **Fluxo de branches (`.github/workflows/validate-branch-flow.yml`):** aceita PRs `feature/*`, `fix/*`, `chore/*`, `docs/*`, `test/*`, `refactor/*`, `perf/* -> dev` e `dev -> main` (mesmo repositório).
 - **CI (`.github/workflows/ci.yml`):** executa em `push` e `pull_request` para `dev` e `main`:
   1. `Estrutura do repositório`: falha se módulos obrigatórios (`fhirsus/pom.xml`, `frontend/package.json`, `frontend/package-lock.json` versionado) ou scripts obrigatórios (`typecheck`, `lint`, `test:ci`/`test` sem watch, `build`) estiverem ausentes.
   2. `Backend (fhirsus)`: executa `mvn --batch-mode --no-transfer-progress verify` em Java 17 e publica resumo Surefire no Job Summary.
