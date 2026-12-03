@@ -36,7 +36,7 @@ public class ConfigController {
     }
 
     @PostMapping(value = "/config/testar", consumes = "*/*")
-    public Map<String, Object> testar(@RequestBody String corpo) {
+    public Map<String, Object> testar(@RequestBody(required = false) String corpo) {
         Map<String, Object> resposta = new LinkedHashMap<>();
         resposta.put("valido", true);
         resposta.put("erros", List.of());

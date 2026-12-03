@@ -14,7 +14,8 @@ import tools.jackson.databind.node.ObjectNode;
 public class ConfigParser {
 
     private static final int LIMITE_CARACTERES = 1_000_000;
-    private static final int LIMITE_TESTE_CARACTERES = 6_000_000;
+    private static final int LIMITE_EXEMPLO_CARACTERES = 1_000_000;
+    private static final int LIMITE_TESTE_CARACTERES = 2_100_000;
 
     private final JsonMapper mapper = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
@@ -61,6 +62,12 @@ public class ConfigParser {
         String configTexto = envelope.config().toString();
         if (configTexto.length() > LIMITE_CARACTERES) {
             throw new ConfigSintaxeException("Conteúdo acima do limite de " + LIMITE_CARACTERES + " caracteres");
+        }
+
+        String exemploTexto = envelope.exemploJson().toString();
+        if (exemploTexto.length() > LIMITE_EXEMPLO_CARACTERES) {
+            throw new ConfigSintaxeException(
+                    "exemploJson acima do limite de " + LIMITE_EXEMPLO_CARACTERES + " caracteres");
         }
 
         MapeamentoConfig config;
