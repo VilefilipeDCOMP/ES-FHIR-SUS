@@ -1,0 +1,44 @@
+package br.ufs.fhirsus;
+
+import br.ufs.fhirsus.config.domain.ConfigParser;
+import br.ufs.fhirsus.config.service.ConfigService;
+import br.ufs.fhirsus.map.MapeamentoConfig;
+import org.springframework.core.io.ClassPathResource;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+public final class ConfiguracaoSinteticaTeste {
+    private ConfiguracaoSinteticaTeste() {}
+
+    public static String conteudo() {
+        return ler("fixtures/mapeamento-mvp-sintetico.json");
+    }
+
+    public static String conteudoLegado() {
+        return ler("mapeamento-p3-sintetico.json");
+    }
+
+    private static String ler(String caminho) {
+        try {
+            return new ClassPathResource(caminho).getContentAsString(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public static MapeamentoConfig modelo() {
+        return new ConfigParser().parse(conteudo());
+    }
+
+    public static ConfigService servicoComConfiguracaoLegadaAtiva() {
+        ConfigService service = mock(ConfigService.class);
+        when(service.ativaComoModelo()).thenReturn(Optional.of(new ConfigParser().parse(conteudoLegado())));
+        return service;
+    }
+}

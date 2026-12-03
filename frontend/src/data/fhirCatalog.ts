@@ -105,6 +105,7 @@ export const FHIR_CATALOG: CatalogoFhir = {
       tipoRecurso,
       campo('status', 'Situação do laudo', 'code'),
       campo('code.coding[0].code', 'Código do painel diagnóstico', 'code'),
+      campo('code.coding[0].display', 'Descrição do código do painel', 'string'),
       campo('code.text', 'Nome do painel diagnóstico', 'string'),
       campo('subject.reference', 'Referência ao paciente', 'string'),
       campo('conclusion', 'Conclusão do laudo', 'string'),

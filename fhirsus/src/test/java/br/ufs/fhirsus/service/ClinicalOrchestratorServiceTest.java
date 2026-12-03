@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.service;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.ConversionEngine;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
@@ -26,7 +27,8 @@ class ClinicalOrchestratorServiceTest {
     @BeforeEach
     void setUp() {
         ServiceRequestValidator validator = new ServiceRequestValidator();
-        MotorConversaoAdapter engine = new MotorConversaoAdapter(null);
+        var configService = ConfiguracaoSinteticaTeste.servicoComConfiguracaoLegadaAtiva();
+        MotorConversaoAdapter engine = new MotorConversaoAdapter(configService);
         labClient = mock(LabLegacyClient.class);
         service = new ClinicalOrchestratorService(validator, engine, labClient);
     }
@@ -110,7 +112,7 @@ class ClinicalOrchestratorServiceTest {
         JsonNode observation = obsEntry.path("resource");
         assertEquals("Observation", observation.path("resourceType").asText());
         assertEquals("final", observation.path("status").asText());
-        assertEquals("GLICOSE-01", observation.path("code").path("coding").get(0).path("code").asText());
+        assertEquals("EXAME-001", observation.path("code").path("coding").get(0).path("code").asText());
         assertEquals("99 mg/dL", observation.path("valueString").asText());
         assertEquals("urn:uuid:paciente-01", observation.path("subject").path("reference").asText());
 
@@ -286,9 +288,10 @@ class ClinicalOrchestratorServiceTest {
     @Test
     void deveRemoverOutrosTiposDeValorGeradosPeloMapeamento() {
         ConversionEngine engine = mock(ConversionEngine.class);
-        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR)))
-                .thenReturn(mapper.createObjectNode());
-        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR)))
+        when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
+        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
+                .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport"));
+        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(mapper.createObjectNode().put("valueBoolean", true).put("valueInteger", 1));
 
         ObjectNode laudo = mapper.createObjectNode();
@@ -329,11 +332,12 @@ class ClinicalOrchestratorServiceTest {
     @DisplayName("PR Review: Deve preservar valores gerados pelo motor (custom rules) quando resultado e resultado_valor forem ausentes")
     void devePreservarValorGeradoPeloMotorQuandoAliasesForemAusentes() {
         ConversionEngine engine = mock(ConversionEngine.class);
-        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR)))
-                .thenReturn(mapper.createObjectNode());
+        when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
+        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
+                .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport"));
         ObjectNode obsComValorCustomizado = mapper.createObjectNode();
         obsComValorCustomizado.putObject("valueQuantity").put("value", 150.0);
-        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR)))
+        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(obsComValorCustomizado);
 
         ObjectNode laudo = mapper.createObjectNode();

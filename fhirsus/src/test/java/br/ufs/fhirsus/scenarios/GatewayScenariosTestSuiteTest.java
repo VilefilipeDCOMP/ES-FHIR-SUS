@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.scenarios;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.controller.ClinicalGatewayController;
 import br.ufs.fhirsus.controller.HealthController;
@@ -46,7 +47,8 @@ class GatewayScenariosTestSuiteTest {
     @BeforeEach
     void setUp() {
         ServiceRequestValidator validator = new ServiceRequestValidator();
-        MotorConversaoAdapter engine = new MotorConversaoAdapter(null);
+        var configService = ConfiguracaoSinteticaTeste.servicoComConfiguracaoLegadaAtiva();
+        MotorConversaoAdapter engine = new MotorConversaoAdapter(configService);
         labClient = mock(LabLegacyClient.class);
         ClinicalOrchestratorService service = new ClinicalOrchestratorService(validator, engine, labClient);
 

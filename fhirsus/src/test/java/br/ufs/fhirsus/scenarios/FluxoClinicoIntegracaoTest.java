@@ -1,6 +1,8 @@
 package br.ufs.fhirsus.scenarios;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabClientProperties;
+import br.ufs.fhirsus.config.service.ConfigService;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +41,9 @@ class FluxoClinicoIntegracaoTest {
     private LabClientProperties laboratorio;
 
     @Autowired
+    private ConfigService configuracao;
+
+    @Autowired
     private ValidadorFhir validador;
 
     private final HttpClient cliente = HttpClient.newHttpClient();
@@ -47,6 +52,7 @@ class FluxoClinicoIntegracaoTest {
     @BeforeEach
     void configurarLaboratorioNaPortaDoServidor() {
         laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        configuracao.salvar(ConfiguracaoSinteticaTeste.conteudoLegado());
     }
 
     @Test

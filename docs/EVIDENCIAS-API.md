@@ -3,6 +3,8 @@
 **Frente:** API / Gateway · **Responsável:** Bruno Carvalho Santana Rocha (@BrunocsRocha)  
 **Data da Execução:** 22/11/2026 · **Ambiente:** Java 21 / Spring Boot 4.0.10 / Maven 3.9  
 
+[Aceite da CONV-01 no P4](#aceite-da-conv-01-no-p4) · [Evidência da CONV-02 no P4](#evidência-da-conv-02-no-p4) · [Evidência da CONV-03 no P4](#evidência-da-conv-03-no-p4)
+
 ---
 
 ## 1. Resumo Executivo da Suíte de Testes
@@ -113,3 +115,45 @@ Esta suíte consome diretamente as fixtures sintéticas padronizadas em `src/tes
 [INFO] BUILD SUCCESS
 [INFO] ------------------------------------------------------------------------
 ```
+
+## Aceite da CONV-01 no P4
+
+Bruno aprovou o contrato do Gateway em 02/12/2026 após a validação local da branch
+`feature/conv-01-corrigir-fallbacks`, baseada em `c2c950b` com as alterações da CONV-01.
+
+O endpoint `POST /api/v1/clinical/requests` devolve um `OperationOutcome` com `severity` igual a `error`.
+
+| Cenário | HTTP | `issue.code` | Identificador em `issue.diagnostics` |
+|---|---:|---|---|
+| Configuração ativa ausente | `503` | `processing` | `SEM_CONFIG_ATIVA` |
+| Banco de configurações indisponível | `503` | `transient` | `BANCO_INDISPONIVEL` |
+| Código sem equivalência, na ida ou na volta | `422` | `not-supported` | `CODIGO_SEM_EQUIVALENCIA` |
+
+O motor usa a configuração ativa e as equivalências declaradas nela. As falhas na ida interrompem o fluxo antes de chamar o laboratório. Quando o código sem equivalência vem do laboratório, o Gateway rejeita o resultado e devolve o mesmo `422`. A requisição válida seguinte retorna `200` depois da recuperação.
+
+- `mvn -o -B -pl fhirsus verify` executou **285 testes**, com zero falhas, erros ou testes ignorados. O [teste de integração do Gateway](../fhirsus/src/test/java/br/ufs/fhirsus/controller/ClinicalGatewayIntegrationTest.java) verifica os erros, o código sem equivalência nas duas direções e a recuperação.
+- No ensaio local com PostgreSQL 18.6 e a [fixture sintética do MVP](../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json), os três erros na entrada produziram os retornos aprovados e zero chamadas ao laboratório. A requisição válida seguinte retornou `200` com a observação LOINC `2345-7`. O mesmo Gateway voltou a responder após o PostgreSQL ser religado.
+
+## Evidência da CONV-02 no P4
+
+A branch `feature/fixar-versao-por-requisicao`, baseada em `ebdbe24`, carrega a configuração ativa uma vez por requisição clínica, logo após validar a entrada. O Gateway reutiliza esse modelo no envio ao laboratório e na conversão da resposta.
+
+Em 02/12/2026, o [teste de integração da troca de versão](../fhirsus/src/test/java/br/ufs/fhirsus/scenarios/FluxoConfiguracaoClinicaIntegracaoTest.java#L127) usou duas variantes da fixture sintética do MVP. A primeira requisição enviou `LAB-042` sob a versão A. O teste ativou B via `POST /api/config` e confirmou a versão ativa antes de liberar o retorno do laboratório simulado. A primeira resposta trouxe duas observações com as regras de A. A requisição seguinte enviou `LAB-142` e trouxe duas observações com as regras de B, com o mesmo Gateway em execução. As duas respostas retornaram `200` e passaram pela validação HAPI FHIR R4.
+
+- `mvn -o -B -pl fhirsus verify` executou **286 testes**, com zero falhas, erros ou testes ignorados.
+- O cenário de troca também passou isoladamente no PostgreSQL 18.6 local, após a aplicação das migrações V1 e V2.
+
+## Evidência da CONV-03 no P4
+
+A branch `feature/laudo-por-regras`, baseada em `2b63651`, gera o `DiagnosticReport` com as regras `toFHIR` da configuração capturada no início da requisição. O Gateway vincula o laudo ao pedido, ao paciente e às observações e valida o Bundle com HAPI FHIR R4.
+
+Em 02/12/2026, os [testes HTTP da CONV-03](../fhirsus/src/test/java/br/ufs/fhirsus/scenarios/FluxoConfiguracaoClinicaIntegracaoTest.java) ativaram a fixture sintética do MVP e uma segunda versão com uma regra diferente para `conclusion`. A mesma entrada retornou `200` nos dois casos, com a conclusão correspondente à regra ativa e as mesmas relações entre os recursos. O teste também verificou o identificador do laboratório, o status e o código do laudo.
+
+| Cenário de erro | Resposta |
+|---|---|
+| Regra gera status inválido ou recurso de outro tipo | `500` com `OperationOutcome` e `issue.code` igual a `exception`. A requisição válida seguinte retorna `200` após ativar uma regra válida. |
+| Configuração ativa sem `DiagnosticReport.toFHIR` | `422` com `OperationOutcome` e diagnóstico `MAPEAMENTO_INEXISTENTE`. Para gerar o laudo, publique uma versão da configuração com as regras de `DiagnosticReport.toFHIR`. |
+
+- `mvn -o -B -pl fhirsus verify` executou **290 testes** com zero falhas, erros ou testes ignorados.
+- Os quatro cenários HTTP da CONV-03 também passaram no PostgreSQL 18.6 local após as migrações V1 e V2.
+- `npm run check` concluiu a checagem do frontend com **52 testes aprovados** em Node 24.22.3. O teste de contrato validou a paridade da configuração sintética da demo entre o frontend e o backend.

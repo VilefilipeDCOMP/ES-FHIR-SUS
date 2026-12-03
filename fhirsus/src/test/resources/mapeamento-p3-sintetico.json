@@ -72,20 +72,84 @@
           "obrigatorio": false
         }
       ]
+    },
+    {
+      "recurso": "DiagnosticReport",
+      "toLegado": [],
+      "toFHIR": [
+        {
+          "caminhoDestino": "resourceType",
+          "tipoConversao": "CONSTANTE",
+          "parametroConversao": "DiagnosticReport",
+          "obrigatorio": true
+        },
+        {
+          "caminhoOrigem": "$.numero_protocolo_lab",
+          "caminhoDestino": "identifier[0].value",
+          "tipoConversao": "DIRETA",
+          "parametroConversao": null,
+          "obrigatorio": false
+        },
+        {
+          "caminhoOrigem": "$.status_execucao",
+          "caminhoDestino": "status",
+          "tipoConversao": "DOMINIO",
+          "parametroConversao": "status_laudo",
+          "obrigatorio": true
+        },
+        {
+          "caminhoDestino": "code.coding[0].system",
+          "tipoConversao": "CONSTANTE",
+          "parametroConversao": "https://clinica.example/codigos/laudos",
+          "obrigatorio": true
+        },
+        {
+          "caminhoDestino": "code.coding[0].code",
+          "tipoConversao": "CONSTANTE",
+          "parametroConversao": "LAUDO-PADRAO-P3",
+          "obrigatorio": true
+        },
+        {
+          "caminhoDestino": "code.coding[0].display",
+          "tipoConversao": "CONSTANTE",
+          "parametroConversao": "Relatório de Resultados Laboratoriais P3",
+          "obrigatorio": true
+        }
+      ]
     }
   ],
   "dominios": [
     {
+      "nome": "status_laudo",
+      "equivalencia": {
+        "CONCLUIDO": "final"
+      }
+    },
+    {
       "nome": "exames_clinica_para_lab",
-      "equivalencia": { "EXAME-001": "LAB-042" }
+      "equivalencia": {
+        "EXAME-001": "LAB-042",
+        "GLICEMIA-01": "LAB-042",
+        "GLICOSE-01": "LAB-042"
+      }
     },
     {
       "nome": "exames_lab_para_clinica",
-      "equivalencia": { "LAB-042": "EXAME-001" }
+      "equivalencia": {
+        "LAB-042": "EXAME-001",
+        "EXAME-001": "EXAME-001",
+        "GLICOSE-01": "EXAME-001",
+        "GLICOSE": "GLICOSE",
+        "COLESTEROL-TOTAL": "COLESTEROL-TOTAL",
+        "HDL": "HDL"
+      }
     },
     {
       "nome": "status_lab_para_fhir",
-      "equivalencia": { "LIBERADO": "final" }
+      "equivalencia": {
+        "LIBERADO": "final",
+        "FINAL": "final"
+      }
     }
   ]
 }
