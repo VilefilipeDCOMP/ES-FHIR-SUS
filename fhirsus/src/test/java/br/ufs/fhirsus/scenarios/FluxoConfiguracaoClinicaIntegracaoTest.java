@@ -3,8 +3,11 @@ package br.ufs.fhirsus.scenarios;
 import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabClientProperties;
 import br.ufs.fhirsus.client.LabLegacyClient;
+import br.ufs.fhirsus.config.entity.PapelUsuario;
+import br.ufs.fhirsus.config.entity.UsuarioEntity;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
+import br.ufs.fhirsus.config.repository.UsuarioRepository;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,12 +20,14 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.mockito.ArgumentCaptor;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -31,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -45,6 +51,10 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
 
     private static final String JSON_MEDIA_TYPE = "application/json";
     private static final String FHIR_JSON = "application/fhir+json";
+    private static final String LOGIN_TESTE = "admin-fluxo";
+    private static final String SENHA_TESTE = "senha-sintetica-fluxo";
+    private static final String AUTORIZACAO = "Basic " + Base64.getEncoder().encodeToString(
+            (LOGIN_TESTE + ":" + SENHA_TESTE).getBytes(StandardCharsets.UTF_8));
 
     @LocalServerPort
     private int porta;
@@ -62,15 +72,28 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
     private AuditoriaMapeamentoRepository auditoriaRepo;
 
     @Autowired
+    private UsuarioRepository usuarioRepo;
+
+    @Autowired
+    private PasswordEncoder encoder;
+
+    @Autowired
     private ValidadorFhir validador;
 
-    private final HttpClient cliente = HttpClient.newHttpClient();
+    private final HttpClient cliente = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
     private final JsonMapper json = JsonMapper.builder().build();
+    private UsuarioEntity administrador;
+    private String csrf;
 
     @BeforeEach
-    void prepararAmbienteIsolado() {
+    void prepararAmbienteIsolado() throws Exception {
         auditoriaRepo.deleteAll();
         configRepo.deleteAll();
+        administrador = usuarioRepo.save(new UsuarioEntity(
+                LOGIN_TESTE, encoder.encode(SENHA_TESTE), PapelUsuario.ADMINISTRADOR, true));
+        HttpResponse<String> autenticacao = get("/api/auth/me");
+        assertThat(autenticacao.statusCode()).isEqualTo(200);
+        csrf = autenticacao.headers().firstValue("X-XSRF-TOKEN").orElseThrow();
         laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
     }
 
@@ -78,6 +101,9 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
     void limparBancoEmMemoria() {
         auditoriaRepo.deleteAll();
         configRepo.deleteAll();
+        if (administrador != null) {
+            usuarioRepo.delete(administrador);
+        }
     }
 
     @Test
@@ -452,7 +478,7 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
     }
 
     private HttpResponse<String> get(String caminho) throws IOException, InterruptedException {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(urlLocal() + caminho))
+        HttpRequest req = requisicao(caminho)
                 .timeout(Duration.ofSeconds(30))
                 .GET()
                 .build();
@@ -461,16 +487,31 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
 
     private HttpResponse<String> postJson(String caminho, String corpo, String contentType)
             throws IOException, InterruptedException {
-        return cliente.send(requisicaoPostJson(caminho, corpo, contentType), HttpResponse.BodyHandlers.ofString());
+        return cliente.send(
+                requisicaoPostJson(caminho, corpo, contentType),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpRequest requisicaoPostJson(String caminho, String corpo, String contentType) {
-        return HttpRequest.newBuilder(URI.create(urlLocal() + caminho))
+        HttpRequest.Builder builder = requisicao(caminho);
+        if (caminho.startsWith("/api/config")) {
+            builder.header("X-XSRF-TOKEN", csrf);
+        }
+
+        return builder
                 .timeout(Duration.ofSeconds(60))
                 .header("Content-Type", contentType)
                 .header("Accept", contentType)
                 .POST(HttpRequest.BodyPublishers.ofString(corpo))
                 .build();
+    }
+
+    private HttpRequest.Builder requisicao(String caminho) {
+        HttpRequest.Builder requisicao = HttpRequest.newBuilder(URI.create(urlLocal() + caminho));
+        if (caminho.startsWith("/api/config") || caminho.equals("/api/auditoria") || caminho.equals("/api/auth/me")) {
+            requisicao.header("Authorization", AUTORIZACAO);
+        }
+        return requisicao;
     }
 
     private String lerFixture(String classpath) throws IOException {
