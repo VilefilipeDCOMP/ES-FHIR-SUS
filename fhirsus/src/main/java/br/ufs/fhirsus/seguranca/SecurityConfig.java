@@ -27,6 +27,7 @@ class SecurityConfig {
 
     private static final String CONFIGURACAO_API = "/api/config/**";
     private static final String AUDITORIA_API = "/api/auditoria";
+    private static final String TRANSMISSOES_API = "/api/auditoria/transmissoes";
 
     @Bean
     @Order(1)
@@ -47,9 +48,9 @@ class SecurityConfig {
         csrf.setAccessDeniedHandler(acessoNegado);
 
         return semSessao(http)
-                .securityMatcher("/api/config", CONFIGURACAO_API, AUDITORIA_API, "/api/auth/me")
+                .securityMatcher("/api/config", CONFIGURACAO_API, AUDITORIA_API, TRANSMISSOES_API, "/api/auth/me")
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(AUDITORIA_API).hasAuthority(PapelUsuario.ADMINISTRADOR.name())
+                        .requestMatchers(AUDITORIA_API, TRANSMISSOES_API).hasAuthority(PapelUsuario.ADMINISTRADOR.name())
                         .anyRequest().hasAnyAuthority(PapelUsuario.ADMINISTRADOR.name(), PapelUsuario.EDITOR.name()))
                 .httpBasic(basic -> basic.authenticationEntryPoint(naoAutenticado))
                 .exceptionHandling(errors -> errors
