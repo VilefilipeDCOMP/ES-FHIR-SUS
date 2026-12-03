@@ -2,7 +2,10 @@ package br.ufs.fhirsus.map;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -28,7 +31,6 @@ class RegrasAvancadasTest {
     @CsvSource({
             "apenas_numeros, 00-12, 0012",
             "'formatar_data(dd/MM/uuuu, uuuu-MM-dd)', 29/02/2024, 2024-02-29",
-            "'formatar_data(dd/MM/yyyy G, uuuu-MM-dd)', 29/02/2024 CE, 2024-02-29",
             "'formatar_data(uuuu-MM-dd, \"dd/MM/uuuu''y''\")', 2024-02-29, 29/02/2024y",
             "'formatar_data(uuuu-MM-dd, dd/MM/uuuu)', 2024-02-29, 29/02/2024",
             "'formatar_data(dd/MM/uuuu HH:mm:ssXXX, FHIR_DATE_TIME)', 29/02/2024 09:30:00-03:00, 2024-02-29T09:30:00-03:00",
@@ -53,6 +55,18 @@ class RegrasAvancadasTest {
                     + "20260115 093000, 2026-01-15T12:30:00Z"
     })
     void aplicaTransformacaoTextualDoCatalogo(String nome, String entrada, String esperado) {
+        verificaTransformacaoTextual(nome, entrada, esperado);
+    }
+
+    @Test
+    void aplicaFormatacaoTemporalComAnoDaEra() {
+        var formato = DateTimeFormatter.ofPattern("dd/MM/yyyy G", Locale.ROOT);
+        var entrada = LocalDate.of(2024, 2, 29).format(formato);
+
+        verificaTransformacaoTextual("formatar_data(dd/MM/yyyy G, uuuu-MM-dd)", entrada, "2024-02-29");
+    }
+
+    private void verificaTransformacaoTextual(String nome, String entrada, String esperado) {
         // Arrange
         var regra = new RegraCampo("$.origem", "saida", TRANSFORMACAO, nome, true);
         var configuracao = config(regra);
