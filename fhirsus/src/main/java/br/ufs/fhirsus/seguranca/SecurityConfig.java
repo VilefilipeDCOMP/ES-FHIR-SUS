@@ -32,7 +32,9 @@ class SecurityConfig {
     @Order(1)
     SecurityFilterChain rotasAdministrativas(HttpSecurity http, JsonMapper json) {
         AuthenticationEntryPoint naoAutenticado = (request, response, exception) -> {
-            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"FHIR SUS+\", charset=\"UTF-8\"");
+            if (!"XMLHttpRequest".equals(request.getHeader("X-Requested-With"))) {
+                response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"FHIR SUS+\", charset=\"UTF-8\"");
+            }
             responderErro(response, json, HttpServletResponse.SC_UNAUTHORIZED,
                     "login", "Credenciais ausentes ou inválidas");
         };
