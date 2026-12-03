@@ -229,11 +229,20 @@ public class ClinicalOrchestratorService {
         if (!input.serviceRequestFullUrl().isBlank()) {
             return reference.put("reference", input.serviceRequestFullUrl());
         }
-        String id = input.serviceRequestNode().path("id").asText("");
-        if (!id.isBlank()) {
+        String id = ServiceRequestValidator.textoNaoVazio(input.serviceRequestNode().path("id"));
+        if (id != null) {
             return reference.put("reference", "ServiceRequest/" + id);
         }
-        return reference.set("identifier", input.serviceRequestNode().at("/identifier/0").deepCopy());
+        ObjectNode identifierValido = ServiceRequestValidator.primeiroItemValido(
+                input.serviceRequestNode().path("identifier"), "value");
+        if (identifierValido != null) {
+            return reference.set("identifier", identifierValido.deepCopy());
+        }
+        JsonNode fallback = input.serviceRequestNode().at("/identifier/0");
+        if (!fallback.isMissingNode()) {
+            reference.set("identifier", fallback.deepCopy());
+        }
+        return reference;
     }
 
     private JsonNode obterResultado(JsonNode item) {
