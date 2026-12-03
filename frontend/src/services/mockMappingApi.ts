@@ -229,6 +229,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
           mensagemResumo: 'Teste abortado: existem inconsistências na configuração.',
           erros: validacao.erros,
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -252,6 +253,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
             },
           ],
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -273,6 +275,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
             },
           ],
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -402,6 +405,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
           mensagemResumo: 'Conversão simulada retornou erros.',
           erros,
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -421,6 +425,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
             },
           ],
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -432,6 +437,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
         erros: [],
         avisos: [AVISO_MOCK],
         payloadSaida: saidaRes.objeto,
+        origem: 'PREVIA_LOCAL',
       };
     },
 

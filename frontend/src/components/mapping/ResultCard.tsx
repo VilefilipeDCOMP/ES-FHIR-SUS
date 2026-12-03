@@ -26,9 +26,22 @@ export const ResultCard: React.FC<Props> = ({ resultado, recursoAtual, sentidoAt
           <span aria-hidden="true" className={`grid size-6 shrink-0 place-items-center rounded-md text-sm font-semibold ${estiloStatus}`}>
             {resultado.sucesso ? '✓' : '!'}
           </span>
-          <h3 className="pt-0.5 text-sm font-semibold text-slate-900">
-            {falhaInicializacao ? 'Modo offline · rascunho local em uso' : resultado.mensagemResumo}
-          </h3>
+          <div className="flex min-w-0 flex-wrap items-center gap-2 pt-0.5">
+            <h3 className="text-sm font-semibold text-slate-900">
+              {falhaInicializacao ? 'Modo offline · rascunho local em uso' : resultado.mensagemResumo}
+            </h3>
+            {resultado.acao === 'TESTAR' && resultado.origem && (
+              <span
+                className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${
+                  resultado.origem === 'PREVIA_LOCAL'
+                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {resultado.origem === 'PREVIA_LOCAL' ? 'Prévia local' : 'Motor real'}
+              </span>
+            )}
+          </div>
         </div>
         <button
           type="button"
@@ -54,10 +67,16 @@ export const ResultCard: React.FC<Props> = ({ resultado, recursoAtual, sentidoAt
             return (
               <li key={idx} className="flex flex-wrap items-center justify-between gap-2">
                 <span className="min-w-0 wrap-break-word"><code>{local}</code> {motivo}</span>
-                {alvo && outroContexto && (
+                {alvo && outroContexto ? (
                   <button type="button" onClick={() => onLocalizarErro(alvo)} className="mapping-button text-blue-700">
                     Localizar no editor ({recursoAlvo} · {sentidoAlvo === 'FHIR_PARA_LEGADO' ? 'FHIR → Legado' : 'Legado → FHIR'})
                   </button>
+                ) : (
+                  alvo && resultado.acao === 'TESTAR' && alvo.indiceRegra !== undefined && (
+                    <button type="button" onClick={() => onLocalizarErro(alvo)} className="mapping-button text-blue-700">
+                      Abrir regra
+                    </button>
+                  )
                 )}
               </li>
             );

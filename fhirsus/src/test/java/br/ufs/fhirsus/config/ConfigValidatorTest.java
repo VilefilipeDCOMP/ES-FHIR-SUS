@@ -84,8 +84,11 @@ class ConfigValidatorTest {
     @ParameterizedTest
     @ValueSource(strings = {
         "apenas_numeros",
+        " apenas_numeros ",
         "para_decimal",
+        " para_decimal ",
         "formatar_data(uuuu-MM-dd, dd/MM/uuuu)",
+        "formatar_data(dd/MM/yyyy G, uuuu-MM-dd)",
         "formatar_data(FHIR_DATE_TIME, uuuuMMdd HHmmss, zonaDestino=America/Fortaleza)",
         "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)"
     })
@@ -105,7 +108,14 @@ class ConfigValidatorTest {
         "inexistente",
         "formatar_data(uuuuMMdd)",
         "formatar_data(uuuuMMdd, #)",
-        "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Inexistente)"
+        "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Inexistente)",
+        "formatar_data(uuuuMMdd, FHIR_DATE_TIME)",
+        "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME)",
+        "formatar_data(uuuuMMdd HHmmss, uuuu-MM-dd HH:mm:ss, zonaDestino=UTC)",
+        "formatar_data(dd/MM/yyyy, uuuu-MM-dd)",
+        "formatar_data(uuuu-MM-dd, dd/MM/yyyy)",
+        "formatar_data(uuuuMMdd, dd/MM/uuuu, UTC)",
+        "formatar_data(uuuuMMdd, dd/MM/uuuu, zonaDestino=UTC)"
     })
     void rejeitaTransformacaoAusenteOuInvalidaEmParametroConversao(String transformacao) {
         var json = """
