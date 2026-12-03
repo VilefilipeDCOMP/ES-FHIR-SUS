@@ -1,6 +1,7 @@
 package br.ufs.fhirsus.scenarios;
 
 import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
+import br.ufs.fhirsus.auditoria.TentativaTransmissao;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.controller.ClinicalGatewayController;
 import br.ufs.fhirsus.controller.HealthController;
@@ -53,6 +54,8 @@ class GatewayScenariosTestSuiteTest {
         ClinicalOrchestratorService service = new ClinicalOrchestratorService(validator, engine, labClient);
 
         clinicalMockMvc = MockMvcBuilders.standaloneSetup(new ClinicalGatewayController(service))
+                .defaultRequest(post("/").requestAttr(TentativaTransmissao.ATRIBUTO,
+                        new TentativaTransmissao(ignorada -> {})))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 

@@ -2,6 +2,7 @@ package br.ufs.fhirsus.service;
 
 import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabLegacyClient;
+import br.ufs.fhirsus.config.service.ConfigService.ConfiguracaoAtiva;
 import br.ufs.fhirsus.engine.ConversionEngine;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
 import br.ufs.fhirsus.map.SentidoConversao;
@@ -289,7 +290,7 @@ class ClinicalOrchestratorServiceTest {
     @Test
     void deveRemoverOutrosTiposDeValorGeradosPeloMapeamento() {
         ConversionEngine engine = mock(ConversionEngine.class);
-        when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
+        when(engine.obterConfiguracaoVersionada()).thenReturn(new ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo()));
         when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport"));
         when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
@@ -333,7 +334,7 @@ class ClinicalOrchestratorServiceTest {
     @DisplayName("PR Review: Deve preservar valores gerados pelo motor (custom rules) quando resultado e resultado_valor forem ausentes")
     void devePreservarValorGeradoPeloMotorQuandoAliasesForemAusentes() {
         ConversionEngine engine = mock(ConversionEngine.class);
-        when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
+        when(engine.obterConfiguracaoVersionada()).thenReturn(new ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo()));
         when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport"));
         ObjectNode obsComValorCustomizado = mapper.createObjectNode();

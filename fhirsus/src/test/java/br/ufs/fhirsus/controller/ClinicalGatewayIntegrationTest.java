@@ -57,12 +57,12 @@ class ClinicalGatewayIntegrationTest {
     @BeforeEach
     void configurar() {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        when(configService.ativaComoModelo()).thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
+        when(configService.ativaVersionada()).thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
     }
 
     @Test
     void deveRejeitarPedidoSemConfiguracaoAtivaEAceitarAposAtivacao() throws Exception {
-        when(configService.ativaComoModelo()).thenReturn(Optional.empty());
+        when(configService.ativaVersionada()).thenReturn(Optional.empty());
 
         var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 503, "processing")
                 .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[SEM_CONFIG_ATIVA]")))
@@ -70,15 +70,15 @@ class ClinicalGatewayIntegrationTest {
         assertTrue(validador.validar(resposta.getContentAsString(), "OperationOutcome").isSuccessful());
         verifyNoInteractions(labClient);
 
-        when(configService.ativaComoModelo()).thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
+        when(configService.ativaVersionada()).thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
         verificarFluxoValidoComConfiguracaoAtiva();
     }
 
     @Test
     void deveRejeitarPedidoComBancoIndisponivelERecuperarNaProximaRequisicao() throws Exception {
-        when(configService.ativaComoModelo())
+        when(configService.ativaVersionada())
                 .thenThrow(new DataAccessResourceFailureException("detalhe interno da conexão"))
-                .thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
+                .thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
 
         var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 503, "transient")
                 .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[BANCO_INDISPONIVEL]")))
