@@ -294,4 +294,43 @@ class MotorConversaoAdapterTest {
         assertEquals("PED-MULTI-01", legado.path("numeroPedido").asText());
         assertEquals("LAB-042", legado.path("codigoExame").asText());
     }
+
+    @Test
+    @DisplayName("Deve refletir troca dinâmica de configuração imediatamente entre requisições")
+    void deveRefletirTrocaDinamicaDeConfiguracaoImediatamente() throws Exception {
+        MapeamentoConfig v1 = JSON.readValue("""
+                {
+                  "mapeamentos": [{
+                    "recurso": "ServiceRequest",
+                    "toLegado": [{"caminhoOrigem": "$.identifier[0].value", "caminhoDestino": "pedidoV1", "tipoConversao": "DIRETA", "obrigatorio": true}],
+                    "toFHIR": []
+                  }],
+                  "dominios": []
+                }
+                """, MapeamentoConfig.class);
+        MapeamentoConfig v2 = JSON.readValue("""
+                {
+                  "mapeamentos": [{
+                    "recurso": "ServiceRequest",
+                    "toLegado": [{"caminhoOrigem": "$.identifier[0].value", "caminhoDestino": "pedidoV2", "tipoConversao": "DIRETA", "obrigatorio": true}],
+                    "toFHIR": []
+                  }],
+                  "dominios": []
+                }
+                """, MapeamentoConfig.class);
+
+        JsonNode entrada = JSON.readTree("""
+                {"resourceType": "ServiceRequest", "identifier": [{"value": "PED-900"}]}
+                """);
+
+        when(configService.ativaComoModelo()).thenReturn(Optional.of(v1));
+        ObjectNode res1 = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        assertEquals("PED-900", res1.path("pedidoV1").asText());
+        assertFalse(res1.has("pedidoV2"));
+
+        when(configService.ativaComoModelo()).thenReturn(Optional.of(v2));
+        ObjectNode res2 = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        assertEquals("PED-900", res2.path("pedidoV2").asText());
+        assertFalse(res2.has("pedidoV1"));
+    }
 }
