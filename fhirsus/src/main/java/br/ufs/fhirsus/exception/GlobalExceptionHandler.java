@@ -1,21 +1,39 @@
 package br.ufs.fhirsus.exception;
 
-import br.ufs.fhirsus.controller.ClinicalGatewayController;
 import br.ufs.fhirsus.dto.fhir.OperationOutcomeDto;
 import br.ufs.fhirsus.map.FalhaConversao;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * Tratamento global de exceções para a API Gateway.
- * Converte falhas de validação, sintaxe e regras no formato FHIR
- * OperationOutcome padronizado.
+ * Converte falhas de validação, sintaxe, regras, protocolo HTTP e exceções
+ * não mapeadas no formato FHIR OperationOutcome padronizado.
  */
-@RestControllerAdvice(assignableTypes = ClinicalGatewayController.class)
+@Order(Ordered.LOWEST_PRECEDENCE)
+@RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final MediaType FHIR_JSON = MediaType.parseMediaType("application/fhir+json");
 
     @ExceptionHandler(InvalidPayloadException.class)
     public ResponseEntity<OperationOutcomeDto> handleInvalidPayload(InvalidPayloadException ex) {
@@ -35,6 +53,93 @@ public class GlobalExceptionHandler {
                 "JSON de requisição malformado ou sintaticamente inválido: " + ex.getMostSpecificCause().getMessage(),
                 "request.body");
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(outcome);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<OperationOutcomeDto> handleHttpMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex) {
+        return respostaErro(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "not-supported",
+                "Content-Type não suportado. Utilize 'application/json' ou 'application/fhir+json'.",
+                null);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<OperationOutcomeDto> handleHttpMediaTypeNotAcceptable(HttpMediaTypeNotAcceptableException ex) {
+        OperationOutcomeDto outcome = OperationOutcomeDto.of(
+                "error",
+                "not-supported",
+                "Cabeçalho Accept não suportado. Utilize 'application/json' ou 'application/fhir+json'.",
+                null);
+        return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
+                .contentType(FHIR_JSON)
+                .body(outcome);
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<OperationOutcomeDto> handleHttpRequestMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex) {
+        return respostaErro(
+                HttpStatus.METHOD_NOT_ALLOWED,
+                "not-supported",
+                "Método HTTP não suportado para este endpoint.",
+                null);
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<OperationOutcomeDto> handleMissingRequestHeader(MissingRequestHeaderException ex) {
+        return respostaErro(
+                HttpStatus.BAD_REQUEST,
+                "required",
+                "Cabeçalho obrigatório ausente: " + ex.getHeaderName(),
+                "request.header");
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<OperationOutcomeDto> handleMissingServletRequestParameter(
+            MissingServletRequestParameterException ex) {
+        return respostaErro(
+                HttpStatus.BAD_REQUEST,
+                "required",
+                "Parâmetro de requisição obrigatório ausente: " + ex.getParameterName(),
+                "request.parameter");
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<OperationOutcomeDto> handleMethodArgumentTypeMismatch(
+            MethodArgumentTypeMismatchException ex) {
+        return respostaErro(
+                HttpStatus.BAD_REQUEST,
+                "invalid",
+                "Valor inválido para o parâmetro ou cabeçalho '" + ex.getName() + "'.",
+                "request");
+    }
+
+    @ExceptionHandler(ServletRequestBindingException.class)
+    public ResponseEntity<OperationOutcomeDto> handleServletRequestBinding(ServletRequestBindingException ex) {
+        return respostaErro(
+                HttpStatus.BAD_REQUEST,
+                "invalid",
+                "Parâmetros ou cabeçalhos da requisição inválidos ou ausentes.",
+                "request");
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<OperationOutcomeDto> handleMethodArgumentNotValid(MethodArgumentNotValidException ex) {
+        return respostaErro(
+                HttpStatus.BAD_REQUEST,
+                "invalid",
+                "Requisição inválida.",
+                "request");
+    }
+
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public ResponseEntity<OperationOutcomeDto> handleNotFound(Exception ex) {
+        return respostaErro(
+                HttpStatus.NOT_FOUND,
+                "not-found",
+                "Recurso ou endpoint não encontrado.",
+                null);
     }
 
     @ExceptionHandler(FhirValidationException.class)
@@ -107,5 +212,21 @@ public class GlobalExceptionHandler {
                 "lab.remote"
         );
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(outcome);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<OperationOutcomeDto> handleUnexpectedException(Exception ex) {
+        log.error("Falha interna inesperada no gateway ({})", ex.getClass().getSimpleName());
+        return respostaErro(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                "exception",
+                "Erro interno inesperado ao processar a requisição clínica.",
+                null);
+    }
+
+    private ResponseEntity<OperationOutcomeDto> respostaErro(
+            HttpStatus status, String codigo, String diagnostico, String expressao) {
+        return ResponseEntity.status(status)
+                .body(OperationOutcomeDto.of("error", codigo, diagnostico, expressao));
     }
 }

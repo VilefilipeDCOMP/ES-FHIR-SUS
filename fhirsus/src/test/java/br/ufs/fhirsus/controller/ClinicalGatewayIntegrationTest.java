@@ -15,6 +15,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -177,6 +178,80 @@ class ClinicalGatewayIntegrationTest {
 
         verificarOperationOutcome(pedido, 502, "transient")
                 .andExpect(jsonPath("$.issue[0].expression[0]").value("lab.remote"));
+    }
+
+    @Test
+    void deveResponderHttp502ComOperationOutcomeQuandoItemDoLaboratorioVierSemCodigo() throws Exception {
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
+                .thenReturn(mapper.readTree("""
+                        {
+                          "status_execucao":"CONCLUIDO",
+                          "numero_protocolo_lab":"LAB-PROT-002",
+                          "laudo_itens":[{"situacao":"LIBERADO","resultado":42.5}]
+                        }
+                        """));
+
+        var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 502, "transient")
+                .andExpect(jsonPath("$.issue[0].expression[0]").value("lab.remote"))
+                .andExpect(jsonPath("$.entry").doesNotExist())
+                .andReturn().getResponse();
+
+        var resultado = validador.validar(resposta.getContentAsString(), "OperationOutcome");
+        assertTrue(resultado.isSuccessful(), () -> resultado.getMessages().toString());
+    }
+
+    @Test
+    void deveResponderHttp415ComOperationOutcomeParaContentTypeNaoSuportado() throws Exception {
+        var resposta = mvc.perform(post("/api/v1/clinical/requests")
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .accept("application/fhir+json")
+                        .content("conteudo texto puro"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentTypeCompatibleWith("application/fhir+json"))
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("not-supported"))
+                .andExpect(jsonPath("$.issue[0].diagnostics").isNotEmpty())
+                .andReturn().getResponse();
+
+        var resultado = validador.validar(resposta.getContentAsString(), "OperationOutcome");
+        assertTrue(resultado.isSuccessful(), () -> resultado.getMessages().toString());
+        verifyNoInteractions(labClient);
+    }
+
+    @Test
+    void deveResponderHttp400ComOperationOutcomeParaCabecalhoComTipoInvalido() throws Exception {
+        var resposta = mvc.perform(post("/api/v1/clinical/requests")
+                        .contentType("application/fhir+json")
+                        .accept("application/fhir+json")
+                        .header("X-Simular-Delay-Lab-Ms", "nao-numerico")
+                        .content(pedido(CODIGO_LOINC_MAPEADO)))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith("application/fhir+json"))
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("invalid"))
+                .andExpect(jsonPath("$.issue[0].diagnostics").isNotEmpty())
+                .andReturn().getResponse();
+
+        var resultado = validador.validar(resposta.getContentAsString(), "OperationOutcome");
+        assertTrue(resultado.isSuccessful(), () -> resultado.getMessages().toString());
+        verifyNoInteractions(labClient);
+    }
+
+    @Test
+    void deveResponderHttp500ComOperationOutcomeParaExcecaoNaoMapeadaSemVazarDetalhes() throws Exception {
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
+                .thenThrow(new IllegalStateException("falha interna sensivel jdbc://banco/segredo"));
+
+        var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 500, "exception")
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("jdbc://"))))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("segredo"))))
+                .andExpect(jsonPath("$.entry").doesNotExist())
+                .andReturn().getResponse();
+
+        var resultado = validador.validar(resposta.getContentAsString(), "OperationOutcome");
+        assertTrue(resultado.isSuccessful(), () -> resultado.getMessages().toString());
     }
 
     @Test

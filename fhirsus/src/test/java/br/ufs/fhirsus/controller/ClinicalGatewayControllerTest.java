@@ -17,6 +17,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -239,5 +241,72 @@ class ClinicalGatewayControllerTest {
                 .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
                 .andExpect(jsonPath("$.issue[0].severity").value("error"))
                 .andExpect(jsonPath("$.issue[0].code").value("timeout"));
+    }
+
+    @Test
+    @DisplayName("Issue #56: Deve responder HTTP 502 com OperationOutcome quando item do laboratório vier sem código")
+    void deveResponderHttp502QuandoItemDoLabVierSemCodigo() throws Exception {
+        ObjectNode respostaSemCodigo = mapper.createObjectNode();
+        respostaSemCodigo.put("status_execucao", "CONCLUIDO");
+        respostaSemCodigo.put("codigo_pedido", "PED-006");
+        respostaSemCodigo.putArray("laudo_itens").addObject().put("resultado_valor", "Reagente");
+
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
+                .thenReturn(respostaSemCodigo);
+
+        String serviceRequestJson = """
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-006",
+                  "code": { "coding": [{ "code": "EXAME-001" }] }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(serviceRequestJson))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("transient"))
+                .andExpect(jsonPath("$.issue[0].expression[0]").value("lab.remote"));
+    }
+
+    @Test
+    @DisplayName("Issue #56: Deve responder HTTP 415 com OperationOutcome para Content-Type não suportado")
+    void deveResponderHttp415ParaContentTypeNaoSuportado() throws Exception {
+        mockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.TEXT_PLAIN)
+                .content("texto puro"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("not-supported"))
+                .andExpect(jsonPath("$.issue[0].diagnostics").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("Issue #56: Deve responder HTTP 500 com OperationOutcome em exceção não mapeada sem vazar detalhes")
+    void deveResponderHttp500ParaExcecaoNaoMapeadaSemVazarDetalhes() throws Exception {
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
+                .thenThrow(new IllegalStateException("segredo-interno-banco-PED-007"));
+
+        String serviceRequestJson = """
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-007",
+                  "code": { "coding": [{ "code": "EXAME-001" }] }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(serviceRequestJson))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("exception"))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("segredo-interno"))))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("PED-007"))));
     }
 }

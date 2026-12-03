@@ -4,6 +4,7 @@ import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.ConversionEngine;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
+import br.ufs.fhirsus.exception.LabUnavailableException;
 import br.ufs.fhirsus.map.SentidoConversao;
 import br.ufs.fhirsus.validator.ServiceRequestValidator;
 import org.junit.jupiter.api.BeforeEach;
@@ -313,7 +314,7 @@ class ClinicalOrchestratorServiceTest {
     }
 
     @Test
-    @DisplayName("PR Review: Deve rejeitar item do laudo laboratorial sem código de exame")
+    @DisplayName("Issue #56: Deve lançar LabUnavailableException quando item do laudo laboratorial vier sem código de exame")
     void deveRejeitarItemSemCodigoDeExame() {
         ObjectNode laudo = mapper.createObjectNode();
         laudo.put("status_execucao", "CONCLUIDO");
@@ -325,7 +326,7 @@ class ClinicalOrchestratorServiceTest {
                 {"resourceType":"ServiceRequest","id":"ped-1","code":{"coding":[{"code":"EXAME-001"}]}}
                 """);
 
-        assertThrows(br.ufs.fhirsus.exception.InvalidPayloadException.class, () ->
+        assertThrows(LabUnavailableException.class, () ->
                 service.processarFluxoCompleto(pedido));
     }
 

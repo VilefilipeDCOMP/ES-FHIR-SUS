@@ -23,6 +23,8 @@ import tools.jackson.databind.node.ObjectNode;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -305,5 +307,55 @@ class GatewayScenariosTestSuiteTest {
                 .andExpect(jsonPath("$.entry[3].resource.valueString").value("55 mg/dL"))
                 .andExpect(jsonPath("$.entry[4].resource.resourceType").value("Patient"))
                 .andExpect(jsonPath("$.entry[5].resource.resourceType").value("ServiceRequest"));
+    }
+
+    @Test
+    @DisplayName("Cenário 12 (Issue #56): Item do laboratório sem código deve retornar HTTP 502 com OperationOutcome")
+    void cenario12_deveResponderHttp502QuandoItemLabSemCodigo() throws Exception {
+        ObjectNode respostaSemCodigo = mapper.createObjectNode();
+        respostaSemCodigo.put("status_execucao", "CONCLUIDO");
+        respostaSemCodigo.put("codigo_pedido", "PED-001");
+        respostaSemCodigo.putArray("laudo_itens").addObject().put("resultado_valor", "99 mg/dL");
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenReturn(respostaSemCodigo);
+
+        String payload = carregarFixture("solicitacao-servicerequest-isolado.json");
+
+        clinicalMockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("transient"));
+    }
+
+    @Test
+    @DisplayName("Cenário 13 (Issue #56): Content-Type não suportado deve retornar HTTP 415 com OperationOutcome")
+    void cenario13_deveResponderHttp415ParaContentTypeNaoSuportado() throws Exception {
+        clinicalMockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.TEXT_PLAIN)
+                .content("payload texto"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("not-supported"));
+    }
+
+    @Test
+    @DisplayName("Cenário 14 (Issue #56): Exceção não mapeada deve retornar HTTP 500 com OperationOutcome sem vazamento")
+    void cenario14_deveResponderHttp500ParaExcecaoNaoMapeada() throws Exception {
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
+                .thenThrow(new IllegalStateException("detalhe interno secreto"));
+
+        String payload = carregarFixture("solicitacao-servicerequest-isolado.json");
+
+        clinicalMockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("exception"))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("detalhe interno secreto"))));
     }
 }
