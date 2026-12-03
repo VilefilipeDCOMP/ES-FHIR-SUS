@@ -3,6 +3,8 @@ package br.ufs.fhirsus.client;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
+
 /**
  * Propriedades de configuração do cliente HTTP para o laboratório legado.
  * Atende ao requisito de timeout configurável (RF016 / Issue API-03).
@@ -19,7 +21,7 @@ public class LabClientProperties {
     public LabClientProperties() {}
 
     public LabClientProperties(String baseUrl, int timeoutMs) {
-        this.baseUrl = baseUrl;
+        setBaseUrl(baseUrl);
         setTimeoutMs(timeoutMs);
     }
 
@@ -28,7 +30,24 @@ public class LabClientProperties {
     }
 
     public void setBaseUrl(String baseUrl) {
-        this.baseUrl = baseUrl;
+        if (baseUrl == null || baseUrl.isBlank()) {
+            throw new IllegalArgumentException("lab.client.base-url não pode ser nulo ou em branco");
+        }
+        String normalizada = baseUrl.trim();
+        URI uri;
+        try {
+            uri = URI.create(normalizada);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("lab.client.base-url inválida", e);
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null
+                || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
+                || uri.getHost() == null
+                || uri.getHost().isBlank()) {
+            throw new IllegalArgumentException("lab.client.base-url deve ser uma URL HTTP/HTTPS válida");
+        }
+        this.baseUrl = normalizada;
     }
 
     public int getTimeoutMs() {
@@ -36,6 +55,9 @@ public class LabClientProperties {
     }
 
     public void setTimeoutMs(int timeoutMs) {
+        if (timeoutMs <= 0) {
+            throw new IllegalArgumentException("lab.client.timeout-ms deve ser maior que 0 ms");
+        }
         if (timeoutMs > TIMEOUT_MAXIMO_MS) {
             throw new IllegalArgumentException("lab.client.timeout-ms deve ser de no máximo 30000 ms");
         }
