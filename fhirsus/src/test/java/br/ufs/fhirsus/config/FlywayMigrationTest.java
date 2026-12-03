@@ -34,7 +34,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:h2:mem:flyway_v1_v2_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH",
+        "spring.datasource.url=jdbc:h2:mem:flyway_migration_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH",
         "spring.datasource.driver-class-name=org.h2.Driver",
         "spring.datasource.username=sa",
         "spring.datasource.password=",
@@ -142,20 +142,20 @@ class FlywayMigrationTest {
     }
 
     @Test
-    void aplicouMigrationsV1EV2ComSucesso() {
+    void aplicouMigrationsV1AV3ComSucesso() {
         var info = flyway.info();
-        var aplicadas = List.of(info.applied());
-        assertEquals(2, aplicadas.size());
-        assertEquals("1", aplicadas.get(0).getVersion().getVersion());
-        assertEquals("2", aplicadas.get(1).getVersion().getVersion());
+        var versoesAplicadas = Arrays.stream(info.applied())
+                .map(migracao -> migracao.getVersion().getVersion())
+                .toList();
+        assertEquals(List.of("1", "2", "3"), versoesAplicadas);
         assertEquals(0, info.pending().length);
 
         Integer tabelas = jdbc.queryForObject(
                 "select count(*) from information_schema.tables "
                         + "where table_schema = 'public' "
-                        + "and table_name in ('config_versao', 'auditoria_mapeamento', 'config_ativacao')",
+                        + "and table_name in ('config_versao', 'auditoria_mapeamento', 'config_ativacao', 'usuario')",
                 Integer.class);
-        assertEquals(3, tabelas);
+        assertEquals(4, tabelas);
 
         Integer indice = jdbc.queryForObject(
                 "select count(*) from information_schema.indexes "
