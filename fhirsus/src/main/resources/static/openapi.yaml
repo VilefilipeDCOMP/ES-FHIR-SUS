@@ -131,9 +131,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConfigVersaoResumo'
         '400':
-          description: Erro de sintaxe JSON na configuração enviada (CONFIG_SINTAXE).
+          description: Corpo ausente/vazio, erro de sintaxe JSON ou limite de caracteres excedido (CONFIG_SINTAXE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErroConfigSintaxe'
         '422':
           description: Configuração semanticamente inválida (CONFIG_INVALIDA).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErroConfigInvalida'
 
   /api/config/validar:
     post:
@@ -147,10 +155,67 @@ paths:
       responses:
         '200':
           description: Configuração válida (`{"valida": true}`).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valida:
+                    type: boolean
+                    example: true
         '400':
-          description: Erro de sintaxe JSON (CONFIG_SINTAXE).
+          description: Corpo ausente/vazio, erro de sintaxe JSON ou limite de caracteres excedido (CONFIG_SINTAXE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErroConfigSintaxe'
         '422':
           description: Configuração semanticamente inválida (CONFIG_INVALIDA).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErroConfigInvalida'
+
+  /api/config/testar:
+    post:
+      summary: Testar conversão com rascunho de configuração sem persistir
+      description: >-
+        Valida a requisição e o rascunho de configuração enviados e executa o motor de conversão sobre
+        `exemploJson` no sentido informado, sem alterar a configuração ativa, sem registrar auditoria
+        e sem acionar o laboratório remoto.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequisicaoTesteConversao'
+      responses:
+        '200':
+          description: Conversão de teste concluída com sucesso.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespostaTesteConversao'
+        '400':
+          description: >-
+            Corpo ausente/vazio, JSON malformado, propriedade desconhecida ou limite de caracteres excedido
+            (`CONFIG_SINTAXE`), ou campos obrigatórios do envelope ausentes/inválidos (`REQUISICAO_INVALIDA`).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ErroConfigSintaxe'
+                  - $ref: '#/components/schemas/ErroRequisicaoInvalida'
+        '422':
+          description: >-
+            Configuração de mapeamento semanticamente inválida (`CONFIG_INVALIDA`) ou falha do motor
+            durante a conversão de `exemploJson` (`FALHA_CONVERSAO`).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ErroConfigInvalida'
+                  - $ref: '#/components/schemas/ErroFalhaConversao'
 
   /api/config/ativa:
     get:
@@ -267,3 +332,158 @@ components:
                 type: array
                 items:
                   type: string
+
+    RequisicaoTesteConversao:
+      type: object
+      additionalProperties: false
+      required:
+        - config
+        - recurso
+        - sentido
+        - exemploJson
+      properties:
+        config:
+          type: object
+          description: Objeto de configuração de mapeamento (limite de 1.000.000 de caracteres serializados).
+        recurso:
+          type: string
+          description: Nome do recurso FHIR alvo da conversão.
+          example: ServiceRequest
+        sentido:
+          type: string
+          enum:
+            - FHIR_PARA_LEGADO
+            - LEGADO_PARA_FHIR
+          description: Sentido da conversão a executar.
+          example: FHIR_PARA_LEGADO
+        exemploJson:
+          type: object
+          description: Objeto JSON de entrada para teste de conversão (limite de 1.000.000 de caracteres serializados).
+
+    RespostaTesteConversao:
+      type: object
+      required:
+        - valido
+        - erros
+        - resultado
+      properties:
+        valido:
+          type: boolean
+          example: true
+        erros:
+          type: array
+          items:
+            type: object
+          example: []
+        resultado:
+          type: object
+          description: Objeto JSON resultante da conversão executada pelo motor.
+
+    DetalheErroCampo:
+      type: object
+      required:
+        - caminho
+        - mensagem
+      properties:
+        caminho:
+          type: string
+          example: sentido
+        mensagem:
+          type: string
+          example: deve ser FHIR_PARA_LEGADO ou LEGADO_PARA_FHIR
+
+    ErroConfigSintaxe:
+      type: object
+      required:
+        - erro
+        - mensagem
+      properties:
+        erro:
+          type: string
+          enum:
+            - CONFIG_SINTAXE
+          example: CONFIG_SINTAXE
+        mensagem:
+          type: string
+          example: Conteúdo vazio
+
+    ErroRequisicaoInvalida:
+      type: object
+      required:
+        - erro
+        - mensagem
+        - detalhes
+      properties:
+        erro:
+          type: string
+          enum:
+            - REQUISICAO_INVALIDA
+          example: REQUISICAO_INVALIDA
+        mensagem:
+          type: string
+          example: Requisição de teste inválida
+        detalhes:
+          type: array
+          items:
+            $ref: '#/components/schemas/DetalheErroCampo'
+
+    ErroConfigInvalida:
+      type: object
+      required:
+        - erro
+        - mensagem
+        - detalhes
+      properties:
+        erro:
+          type: string
+          enum:
+            - CONFIG_INVALIDA
+          example: CONFIG_INVALIDA
+        mensagem:
+          type: string
+          example: Configuração de mapeamento inválida
+        detalhes:
+          type: array
+          items:
+            $ref: '#/components/schemas/DetalheErroCampo'
+
+    ErroFalhaConversao:
+      type: object
+      required:
+        - erro
+        - codigo
+        - mensagem
+        - detalhes
+      properties:
+        erro:
+          type: string
+          enum:
+            - FALHA_CONVERSAO
+          example: FALHA_CONVERSAO
+        codigo:
+          type: string
+          example: CAMPO_OBRIGATORIO
+        caminho:
+          type: string
+          example: resultado
+        mensagem:
+          type: string
+          example: Campo obrigatório ausente
+        detalhes:
+          type: array
+          items:
+            type: object
+            required:
+              - caminho
+              - codigo
+              - mensagem
+            properties:
+              caminho:
+                type: string
+                example: resultado
+              codigo:
+                type: string
+                example: CAMPO_OBRIGATORIO
+              mensagem:
+                type: string
+                example: CAMPO_OBRIGATORIO: Campo obrigatório ausente
