@@ -43,5 +43,6 @@ npm run check
 ```
 
 ## Arquitetura de Comunicação e Mock Fail-Closed
-- `VITE_USE_MOCK_API=true`: Opera com o mock local resiliente `mockMappingApi.ts` persistido no `localStorage`.
+- `VITE_USE_MOCK_API=true`: Opera com o mock local resiliente `mockMappingApi.ts` persistido no `localStorage`, identificando os testes como **Prévia local**.
 - `VITE_USE_MOCK_API=false`: Conecta ao servidor Spring Boot via proxy `/api` conforme contrato `CT-04` em `httpMappingApi.ts`.
+  - **Botão Testar (`POST /api/config/testar` — FE-01 / CONV-04):** envia o rascunho atual, recurso, sentido (`LEGADO_PARA_FHIR` / `FHIR_PARA_LEGADO`) e JSON sintético ao `MotorConversao` Java sem persistir nem alterar a versão ativa, exibindo o selo **Motor real** (ou **Prévia local** apenas em fallback quando a rota retorna `404` sem erro estruturado) e diferenciando inconsistências do rascunho (`CONFIG_INVALIDA`/`CONFIG_SINTAXE`) de falhas na conversão do exemplo (`FALHA_CONVERSAO`).

@@ -1,5 +1,5 @@
 import { CONFIG_INICIAL_SINTETICA } from '../data/syntheticExamples';
-import type { MapeamentoConfig } from '../types/domain';
+import type { MapeamentoConfig, RecursoFhir, SentidoTipo } from '../types/domain';
 import type { ErroValidacao } from '../types/ui';
 import {
   interpretarLocalErro,
@@ -32,15 +32,15 @@ export async function safeParseJson<T>(res: Response): Promise<T | null> {
   }
 }
 
-async function extrairErrosHttp(
-  res: Response,
-  configContexto?: MapeamentoConfig
-): Promise<ErroValidacao[]> {
-  const body = await safeParseJson<Record<string, unknown>>(res);
-
+function extrairErrosDoCorpo(
+  body: Record<string, unknown> | null,
+  status: number,
+  configContexto?: MapeamentoConfig,
+  contextoTeste?: { recurso: RecursoFhir; sentido: SentidoTipo }
+): ErroValidacao[] {
   if (body && Array.isArray(body.detalhes) && body.detalhes.length > 0) {
     return (body.detalhes as Array<Record<string, unknown>>).map((item) => {
-      const local = typeof item.caminho === 'string' ? item.caminho : `API (HTTP ${res.status})`;
+      const local = typeof item.caminho === 'string' ? item.caminho : `API (HTTP ${status})`;
       const motivo =
         typeof item.mensagem === 'string'
           ? item.mensagem
@@ -49,7 +49,9 @@ async function extrairErrosHttp(
         local,
         motivo,
         severidade: 'ERRO',
-        alvo: configContexto ? interpretarLocalErro(local, configContexto) : undefined,
+        alvo: configContexto
+          ? interpretarLocalErro(local, configContexto, contextoTeste)
+          : undefined,
       };
     });
   }
@@ -59,7 +61,9 @@ async function extrairErrosHttp(
       ...e,
       alvo:
         e.alvo ??
-        (configContexto && e.local ? interpretarLocalErro(e.local, configContexto) : undefined),
+        (configContexto && e.local
+          ? interpretarLocalErro(e.local, configContexto, contextoTeste)
+          : undefined),
     }));
   }
 
@@ -72,11 +76,33 @@ async function extrairErrosHttp(
 
   return [
     {
-      local: typeof body?.erro === 'string' ? body.erro : `API (HTTP ${res.status})`,
+      local: typeof body?.erro === 'string' ? body.erro : `API (HTTP ${status})`,
       motivo: msg,
       severidade: 'ERRO',
     },
   ];
+}
+
+async function extrairErrosHttp(
+  res: Response,
+  configContexto?: MapeamentoConfig,
+  contextoTeste?: { recurso: RecursoFhir; sentido: SentidoTipo }
+): Promise<ErroValidacao[]> {
+  const body = await safeParseJson<Record<string, unknown>>(res);
+  return extrairErrosDoCorpo(body, res.status, configContexto, contextoTeste);
+}
+
+function resumirFalhaTeste(codigoErro?: string): string {
+  if (codigoErro === 'CONFIG_INVALIDA' || codigoErro === 'CONFIG_SINTAXE') {
+    return 'Teste rejeitado: a configuração de rascunho possui inconsistências.';
+  }
+  if (codigoErro === 'REQUISICAO_INVALIDA') {
+    return 'Requisição de teste inválida.';
+  }
+  if (codigoErro === 'FALHA_CONVERSAO') {
+    return 'A conversão do exemplo retornou falhas no motor.';
+  }
+  return 'Falha ao executar teste de conversão no motor.';
 }
 
 function extrairConfigDeCorpo(body: unknown): MapeamentoConfig | null {
@@ -198,30 +224,53 @@ export const httpMappingApi: MappingGateway = {
     });
 
     if (res.status === 404) {
-      // Fallback de prévia local quando o backend não expõe endpoint /api/config/testar
-      const sim = await criarMockMappingApi(CONFIG_INICIAL_SINTETICA).testarConversao(
-        params
-      );
-      return {
-        ...sim,
-        avisos: [
-          {
-            local: 'Prévia de Conversão Local',
-            motivo:
-              'O servidor de configuração não expõe /api/config/testar (HTTP 404). A prévia foi simulada localmente com as regras do MotorConversao.',
-            severidade: 'AVISO',
-          },
-        ],
-      };
-    }
+      const corpo404 = await safeParseJson<Record<string, unknown>>(res);
+      if (!ehObjetoPlano(corpo404) || typeof corpo404.erro !== 'string') {
+        // Fallback de prévia local quando o backend não expõe endpoint /api/config/testar
+        const sim = await criarMockMappingApi(CONFIG_INICIAL_SINTETICA).testarConversao(
+          params
+        );
+        return {
+          ...sim,
+          avisos: [
+            {
+              local: 'Prévia de Conversão Local',
+              motivo:
+                'O servidor de configuração não expõe /api/config/testar (HTTP 404). A prévia foi simulada localmente com as regras do MotorConversao.',
+              severidade: 'AVISO',
+            },
+          ],
+        };
+      }
 
-    if (!res.ok) {
       return {
         acao: 'TESTAR',
         sucesso: false,
         timestamp: new Date().toISOString(),
-        mensagemResumo: 'Falha ao executar teste de conversão no motor.',
-        erros: await extrairErrosHttp(res, params.config),
+        mensagemResumo: resumirFalhaTeste(corpo404.erro),
+        erros: extrairErrosDoCorpo(corpo404, res.status, params.config, {
+          recurso: params.recurso,
+          sentido: params.sentido,
+        }),
+        avisos: [],
+      };
+    }
+
+    if (!res.ok) {
+      const corpoErro = await safeParseJson<Record<string, unknown>>(res);
+      const codigoErro =
+        ehObjetoPlano(corpoErro) && typeof corpoErro.erro === 'string'
+          ? corpoErro.erro
+          : undefined;
+      return {
+        acao: 'TESTAR',
+        sucesso: false,
+        timestamp: new Date().toISOString(),
+        mensagemResumo: resumirFalhaTeste(codigoErro),
+        erros: extrairErrosDoCorpo(corpoErro, res.status, params.config, {
+          recurso: params.recurso,
+          sentido: params.sentido,
+        }),
         avisos: [],
       };
     }
@@ -264,6 +313,7 @@ export const httpMappingApi: MappingGateway = {
       erros,
       avisos,
       payloadSaida: ehObjetoPlano(body.resultado) ? body.resultado : undefined,
+      origem: 'MOTOR',
     };
   },
 

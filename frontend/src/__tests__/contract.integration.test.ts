@@ -3,7 +3,9 @@ import backendConfigPadraoRaw from '../../../fhirsus/src/main/resources/mapeamen
 import backendConfigValidaRaw from '../../../fhirsus/src/test/resources/fixtures/config-valida.json?raw';
 import backendConfigInvalidaSemanticaRaw from '../../../fhirsus/src/test/resources/fixtures/config-invalida-semantica.json?raw';
 import backendConfigInvalidaTipoRaw from '../../../fhirsus/src/test/resources/fixtures/config-invalida-tipo-desconhecido.json?raw';
+import fixtureMvpRaw from '../../../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json?raw';
 import { FHIR_CATALOG } from '../data/fhirCatalog';
+import type { MapeamentoConfig } from '../types/domain';
 import {
   CONFIG_INICIAL_SINTETICA,
   EXEMPLOS_FHIR_SINTETICOS,
@@ -122,6 +124,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
     });
     expect(erroInterno.sucesso).toBe(false);
     expect(erroInterno.erros[0]!.local).toBe('ERRO_INTERNO');
+    expect(erroInterno.erros[0]!.motivo).toBe('Operação não concluída; nada foi salvo');
   });
 
   it('sinaliza aviso explícito quando /api/config/testar responde 404 e cai no simulador local', async () => {
@@ -137,6 +140,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
     });
 
     expect(previa.sucesso).toBe(true);
+    expect(previa.origem).toBe('PREVIA_LOCAL');
     expect(previa.payloadSaida).toEqual({
       numeroPedido: 'PED-001',
       codigoExame: 'LAB-042',
@@ -145,5 +149,143 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
     expect(previa.avisos.some((a) => a.severidade === 'AVISO' && a.motivo.includes('404'))).toBe(
       true
     );
+  });
+
+  it('identifica origem MOTOR quando /api/config/testar responde 200 e expõe erro legível em falha 500', async () => {
+    const saidaMotor = {
+      numeroPedido: 'PED-001',
+      codigoExame: 'LAB-042',
+      origem: 'CLINICA_DEMO',
+    };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valido: true,
+          erros: [],
+          resultado: saidaMotor,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const real = await httpMappingApi.testarConversao({
+      config: CONFIG_INICIAL_SINTETICA,
+      recurso: 'ServiceRequest',
+      sentido: 'FHIR_PARA_LEGADO',
+      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+    });
+
+    expect(real.sucesso).toBe(true);
+    expect(real.origem).toBe('MOTOR');
+    expect(real.payloadSaida).toEqual(saidaMotor);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          erro: 'FALHA_MOTOR',
+          mensagem: 'Motor indisponível ao processar o rascunho.',
+        }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const falha = await httpMappingApi.testarConversao({
+      config: CONFIG_INICIAL_SINTETICA,
+      recurso: 'ServiceRequest',
+      sentido: 'FHIR_PARA_LEGADO',
+      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+    });
+
+    expect(falha.sucesso).toBe(false);
+    expect(falha.erros[0]).toMatchObject({
+      local: 'FALHA_MOTOR',
+      motivo: 'Motor indisponível ao processar o rascunho.',
+    });
+  });
+
+  it('diferencia CONFIG_INVALIDA de FALHA_CONVERSAO em /testar, mapeia caminho para a regra e não cai em prévia quando 404 traz erro estruturado', async () => {
+    const configMvp = JSON.parse(fixtureMvpRaw) as MapeamentoConfig;
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          erro: 'CONFIG_INVALIDA',
+          mensagem: 'Configuração inválida',
+          detalhes: [
+            {
+              caminho: 'mapeamentos[0].toLegado[0].parametroConversao',
+              mensagem: 'Sintaxe JSONata inválida',
+            },
+          ],
+        }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const erroRascunho = await httpMappingApi.testarConversao({
+      config: configMvp,
+      recurso: 'ServiceRequest',
+      sentido: 'FHIR_PARA_LEGADO',
+      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+    });
+    expect(erroRascunho.sucesso).toBe(false);
+    expect(erroRascunho.mensagemResumo).toBe(
+      'Teste rejeitado: a configuração de rascunho possui inconsistências.'
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          erro: 'FALHA_CONVERSAO',
+          codigo: 'CODIGO_SEM_EQUIVALENCIA',
+          caminho: '$.code[0].coding[0].code',
+          mensagem: 'Código sem equivalência no domínio.',
+          detalhes: [
+            {
+              caminho: '$.code[0].coding[0].code',
+              codigo: 'CODIGO_SEM_EQUIVALENCIA',
+              mensagem: 'CODIGO_SEM_EQUIVALENCIA: Código sem equivalência no domínio.',
+            },
+          ],
+        }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const erroConversao = await httpMappingApi.testarConversao({
+      config: configMvp,
+      recurso: 'PractitionerRole',
+      sentido: 'FHIR_PARA_LEGADO',
+      exemploJson: EXEMPLOS_FHIR_SINTETICOS.PractitionerRole!,
+    });
+    expect(erroConversao.sucesso).toBe(false);
+    expect(erroConversao.mensagemResumo).toBe(
+      'A conversão do exemplo retornou falhas no motor.'
+    );
+    expect(erroConversao.erros[0]?.alvo).toMatchObject({
+      recurso: 'PractitionerRole',
+      sentido: 'FHIR_PARA_LEGADO',
+      caminhoDestino: 'vinculo.funcao',
+      nomeDominio: 'funcoes_profissionais',
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          erro: 'RECURSO_NAO_ENCONTRADO',
+          mensagem: 'Recurso ausente.',
+        }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const erro404Estruturado = await httpMappingApi.testarConversao({
+      config: configMvp,
+      recurso: 'ServiceRequest',
+      sentido: 'FHIR_PARA_LEGADO',
+      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+    });
+    expect(erro404Estruturado.sucesso).toBe(false);
+    expect(erro404Estruturado.origem).toBeUndefined();
   });
 });
