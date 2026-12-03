@@ -43,6 +43,17 @@ class ConfigValidatorTest {
         assertTrue(erros.stream().anyMatch(e -> e.caminho().endsWith(".tipoConversao")));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void aceitaDiretaComParametroVazioOuEmBranco(String parametro) {
+        var json = """
+            {"mapeamentos":[{"recurso":"Patient","toFHIR":[
+              {"caminhoOrigem":"$.a","caminhoDestino":"gender","tipoConversao":"DIRETA","parametroConversao":"%s","obrigatorio":true}]}]}
+            """.formatted(parametro);
+        var erros = validator.validar(parser.parse(json));
+        assertTrue(erros.isEmpty(), erros.toString());
+    }
+
     @Test
     void configNulaEInvalida() {
         assertFalse(validator.validar(null).isEmpty());
