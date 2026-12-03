@@ -146,9 +146,20 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
       codigoExame: 'LAB-042',
       origem: 'CLINICA_DEMO',
     });
-    expect(previa.avisos.some((a) => a.severidade === 'AVISO' && a.motivo.includes('404'))).toBe(
-      true
-    );
+    expect(
+      previa.avisos.some(
+        (a) => a.severidade === 'AVISO' && a.local === 'Modo Mock Local'
+      )
+    ).toBe(true);
+    expect(
+      previa.avisos.some(
+        (a) =>
+          a.severidade === 'AVISO' &&
+          a.local === 'Prévia de Conversão Local' &&
+          a.motivo.includes('404')
+      )
+    ).toBe(true);
+    expect(previa.avisos).toHaveLength(2);
   });
 
   it('identifica origem MOTOR quando /api/config/testar responde 200 e expõe erro legível em falha 500', async () => {
