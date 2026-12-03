@@ -67,10 +67,16 @@ export const ResultCard: React.FC<Props> = ({ resultado, recursoAtual, sentidoAt
             return (
               <li key={idx} className="flex flex-wrap items-center justify-between gap-2">
                 <span className="min-w-0 wrap-break-word"><code>{local}</code> {motivo}</span>
-                {alvo && outroContexto && (
+                {alvo && outroContexto ? (
                   <button type="button" onClick={() => onLocalizarErro(alvo)} className="mapping-button text-blue-700">
                     Localizar no editor ({recursoAlvo} · {sentidoAlvo === 'FHIR_PARA_LEGADO' ? 'FHIR → Legado' : 'Legado → FHIR'})
                   </button>
+                ) : (
+                  alvo && resultado.acao === 'TESTAR' && alvo.indiceRegra !== undefined && (
+                    <button type="button" onClick={() => onLocalizarErro(alvo)} className="mapping-button text-blue-700">
+                      Abrir regra
+                    </button>
+                  )
                 )}
               </li>
             );

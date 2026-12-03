@@ -364,7 +364,8 @@ export function renomearDominioNaConfig(
 
 export function interpretarLocalErro(
   local: string,
-  config: MapeamentoConfig
+  config: MapeamentoConfig,
+  contextoTeste?: { recurso: RecursoFhir; sentido: SentidoTipo }
 ): AlvoNavegacaoErro | undefined {
   const matchRegra = /^mapeamentos\[(\d+)\]\.(toLegado|toFHIR)(?:\[(\d+)\])?/.exec(local);
   if (matchRegra) {
@@ -413,6 +414,28 @@ export function interpretarLocalErro(
         indiceRegra: primeiraRef?.indiceRegra,
         caminhoDestino: primeiraRef?.caminhoDestino,
       };
+    }
+  }
+
+  if (contextoTeste) {
+    const regras = obterRegrasDoSentido(config, contextoTeste.recurso, contextoTeste.sentido);
+    const idxRegra = regras.findIndex(
+      (r) =>
+        r.caminhoDestino === local ||
+        (r.tipoConversao !== 'CONSTANTE' && r.caminhoOrigem === local)
+    );
+    if (idxRegra >= 0) {
+      const regra = regras[idxRegra]!;
+      return {
+        recurso: contextoTeste.recurso,
+        sentido: contextoTeste.sentido,
+        indiceRegra: idxRegra,
+        caminhoDestino: regra.caminhoDestino,
+        nomeDominio: regra.tipoConversao === 'DOMINIO' ? regra.parametroConversao : undefined,
+      };
+    }
+    if (local === 'MAPEAMENTO_INEXISTENTE') {
+      return { recurso: contextoTeste.recurso, sentido: contextoTeste.sentido };
     }
   }
 
