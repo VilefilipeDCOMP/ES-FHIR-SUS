@@ -28,6 +28,8 @@ class RegrasAvancadasTest {
     @CsvSource({
             "apenas_numeros, 00-12, 0012",
             "'formatar_data(dd/MM/uuuu, uuuu-MM-dd)', 29/02/2024, 2024-02-29",
+            "'formatar_data(dd/MM/yyyy G, uuuu-MM-dd)', 29/02/2024 CE, 2024-02-29",
+            "'formatar_data(uuuu-MM-dd, \"dd/MM/uuuu''y''\")', 2024-02-29, 29/02/2024y",
             "'formatar_data(uuuu-MM-dd, dd/MM/uuuu)', 2024-02-29, 29/02/2024",
             "'formatar_data(dd/MM/uuuu HH:mm:ssXXX, FHIR_DATE_TIME)', 29/02/2024 09:30:00-03:00, 2024-02-29T09:30:00-03:00",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T09:30:00-03:00, 29/02/2024 09:30:00-03:00",
@@ -89,14 +91,14 @@ class RegrasAvancadasTest {
             "'formatar_data(dd/MM/uuuu, uuuu-MM-dd)', 31/02/2024",
             "'formatar_data(uuuu-MM-dd, dd/MM/uuuu)', 2023-02-29",
             "'formatar_data(dd/MM/uuuu HH:mm:ssXXX, FHIR_DATE_TIME)', 31/02/2024 09:30:00-03:00",
-            "'formatar_data(uuuuMMdd, FHIR_DATE_TIME)', 20260115",
+            "'formatar_data(uuuuMMdd[ HHmmss], FHIR_DATE_TIME, UTC)', 20260115",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T09:30:00.-03:00",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T24:30:00-03:00",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T09:30:00",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T09:30Z",
             "para_decimal, '1.234,56'",
             "'formatar_data(uuuuMMdd, dd/MM/uuuu)', 20230229",
-            "'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME)', 20260115 093000",
+            "'formatar_data(uuuuMMdd HHmmss[XXX], FHIR_DATE_TIME)', 20260115 093000",
             "'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/New_York)', 20240310 023000",
             "'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/New_York)', 20241103 013000",
             "'formatar_data(uuuuMMdd HHmmssXXX, FHIR_DATE_TIME)', 20260115 093000+15:00"
@@ -125,7 +127,22 @@ class RegrasAvancadasTest {
             "formatar_data(uuuuMMdd, \"dd/MM/uuuu)",
             "formatar_data(uuuuMMdd, #)",
             "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Inexistente)",
-            "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, UTC, zonaOrigem=UTC)"
+            "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, UTC, zonaOrigem=UTC)",
+            "formatar_data(uuuuMMdd, FHIR_DATE_TIME)",
+            "formatar_data(uuuuMMdd, FHIR_DATE_TIME, UTC)",
+            "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME)",
+            "formatar_data(uuuuMMdd HHmmss, uuuu-MM-dd HH:mm:ss, zonaDestino=UTC)",
+            "formatar_data(uuuuMMdd HHmmss, uuuu-MM-dd'T'HH:mm:ssXXX)",
+            "formatar_data(uuuu-MM-dd'T'HH:mm:ss'Z', FHIR_DATE_TIME)",
+            "formatar_data(dd/MM/yyyy, uuuu-MM-dd)",
+            "formatar_data(uuuu-MM-dd, dd/MM/yyyy)",
+            "formatar_data(dd/MM/yyyy[ G], uuuu-MM-dd)",
+            "formatar_data([dd/MM/yyyy] [G], uuuu-MM-dd)",
+            "formatar_data(uuuuMMdd, dd/MM/uuuu, UTC)",
+            "formatar_data(uuuuMMdd, dd/MM/uuuu, zonaDestino=UTC)",
+            "formatar_data(uuuuMMdd, dd/MM/uuuu HH:mm:ss)",
+            "formatar_data(HH:mm:ss, HH:mm)",
+            "formatar_data(uuuu-MM-dd hh:mm:ss, FHIR_DATE_TIME, UTC)"
     })
     void rejeitaConfiguracaoInvalidaMesmoComEntradaOpcionalAusente(String parametro) {
         // Arrange
