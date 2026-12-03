@@ -87,6 +87,20 @@ class SegurancaIntegrationTest {
     }
 
     @Test
+    void deveRetornar401SemDesafioBasicParaAjax() throws Exception {
+        var semCredencial = enviar(requisicao("/api/auth/me")
+                .header("X-Requested-With", "XMLHttpRequest"));
+        var senhaInvalida = enviar(requisicao("/api/auth/me")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Authorization", basic(EDITOR, "senha-incorreta")));
+
+        for (var resposta : List.of(semCredencial, senhaInvalida)) {
+            verificarErro(resposta, 401, "login");
+            assertThat(resposta.headers().firstValue("WWW-Authenticate")).isEmpty();
+        }
+    }
+
+    @Test
     void deveRestringirConsultaDaAuditoriaAoAdministrador() throws Exception {
         verificarErro(enviar(autenticada("/api/auditoria", EDITOR)), 403, "forbidden");
         assertThat(enviar(autenticada("/api/auditoria", ADMIN)).statusCode()).isEqualTo(200);
