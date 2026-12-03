@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.service;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.ConversionEngine;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
@@ -15,6 +16,7 @@ import tools.jackson.databind.node.ObjectNode;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ClinicalOrchestratorServiceTest {
@@ -26,7 +28,8 @@ class ClinicalOrchestratorServiceTest {
     @BeforeEach
     void setUp() {
         ServiceRequestValidator validator = new ServiceRequestValidator();
-        MotorConversaoAdapter engine = new MotorConversaoAdapter(null);
+        var configService = ConfiguracaoSinteticaTeste.servicoComConfiguracaoLegadaAtiva();
+        MotorConversaoAdapter engine = new MotorConversaoAdapter(configService);
         labClient = mock(LabLegacyClient.class);
         service = new ClinicalOrchestratorService(validator, engine, labClient);
     }
@@ -110,7 +113,7 @@ class ClinicalOrchestratorServiceTest {
         JsonNode observation = obsEntry.path("resource");
         assertEquals("Observation", observation.path("resourceType").asText());
         assertEquals("final", observation.path("status").asText());
-        assertEquals("GLICOSE-01", observation.path("code").path("coding").get(0).path("code").asText());
+        assertEquals("EXAME-001", observation.path("code").path("coding").get(0).path("code").asText());
         assertEquals("99 mg/dL", observation.path("valueString").asText());
         assertEquals("urn:uuid:paciente-01", observation.path("subject").path("reference").asText());
 
@@ -286,9 +289,10 @@ class ClinicalOrchestratorServiceTest {
     @Test
     void deveRemoverOutrosTiposDeValorGeradosPeloMapeamento() {
         ConversionEngine engine = mock(ConversionEngine.class);
-        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR)))
-                .thenReturn(mapper.createObjectNode());
-        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR)))
+        when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
+        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
+                .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport"));
+        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(mapper.createObjectNode().put("valueBoolean", true).put("valueInteger", 1));
 
         ObjectNode laudo = mapper.createObjectNode();
@@ -329,11 +333,12 @@ class ClinicalOrchestratorServiceTest {
     @DisplayName("PR Review: Deve preservar valores gerados pelo motor (custom rules) quando resultado e resultado_valor forem ausentes")
     void devePreservarValorGeradoPeloMotorQuandoAliasesForemAusentes() {
         ConversionEngine engine = mock(ConversionEngine.class);
-        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR)))
-                .thenReturn(mapper.createObjectNode());
+        when(engine.obterConfiguracaoAtiva()).thenReturn(ConfiguracaoSinteticaTeste.modelo());
+        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
+                .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport"));
         ObjectNode obsComValorCustomizado = mapper.createObjectNode();
         obsComValorCustomizado.putObject("valueQuantity").put("value", 150.0);
-        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR)))
+        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
                 .thenReturn(obsComValorCustomizado);
 
         ObjectNode laudo = mapper.createObjectNode();
@@ -411,5 +416,42 @@ class ClinicalOrchestratorServiceTest {
             }
         }
         assertTrue(temPacienteNoBundle, "O paciente contido deve ser adicionado como entrada do Bundle de saída");
+    }
+
+    @Test
+    @DisplayName("P2: Deve correlacionar DiagnosticReport.basedOn com o identifier válido após item incompleto")
+    void devePreservarIdentificadorValidoNoBasedOnQuandoPrimeiroIdentifierForIncompleto() {
+        ObjectNode laudo = mapper.createObjectNode();
+        laudo.put("status_execucao", "CONCLUIDO");
+        laudo.put("codigo_pedido", "PED-001");
+        laudo.putArray("laudo_itens").addObject()
+                .put("codigo_analise", "EXAME-001")
+                .put("resultado_valor", "95 mg/dL");
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenReturn(laudo);
+
+        JsonNode pedidoSemId = mapper.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "identifier": [
+                    {"system": "https://external.example"},
+                    {"system": "https://clinica.example/identificadores/pedidos", "value": "PED-001"}
+                  ],
+                  "status": "active",
+                  "intent": "order",
+                  "code": {"coding": [{"code": "GLICOSE-01"}]}
+                }
+                """);
+
+        ObjectNode bundleRetorno = service.processarFluxoCompleto(pedidoSemId);
+
+        verify(labClient).enviarPedidoLegado(
+                argThat(pedido -> "PED-001".equals(pedido.path("numeroPedido").asText())),
+                anyBoolean(),
+                anyLong());
+
+        JsonNode basedOn = bundleRetorno.at("/entry/0/resource/basedOn/0");
+        assertFalse(basedOn.has("reference"));
+        assertEquals("https://clinica.example/identificadores/pedidos", basedOn.at("/identifier/system").asText());
+        assertEquals("PED-001", basedOn.at("/identifier/value").asText());
     }
 }

@@ -2,7 +2,16 @@ package br.ufs.fhirsus.map;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -27,7 +36,9 @@ class RegrasAvancadasTest {
     @ParameterizedTest
     @CsvSource({
             "apenas_numeros, 00-12, 0012",
+            "' apenas_numeros ', 00-12, 0012",
             "'formatar_data(dd/MM/uuuu, uuuu-MM-dd)', 29/02/2024, 2024-02-29",
+            "'formatar_data(uuuu-MM-dd, \"dd/MM/uuuu''y''\")', 2024-02-29, 29/02/2024y",
             "'formatar_data(uuuu-MM-dd, dd/MM/uuuu)', 2024-02-29, 29/02/2024",
             "'formatar_data(dd/MM/uuuu HH:mm:ssXXX, FHIR_DATE_TIME)', 29/02/2024 09:30:00-03:00, 2024-02-29T09:30:00-03:00",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T09:30:00-03:00, 29/02/2024 09:30:00-03:00",
@@ -51,6 +62,18 @@ class RegrasAvancadasTest {
                     + "20260115 093000, 2026-01-15T12:30:00Z"
     })
     void aplicaTransformacaoTextualDoCatalogo(String nome, String entrada, String esperado) {
+        verificaTransformacaoTextual(nome, entrada, esperado);
+    }
+
+    @Test
+    void aplicaFormatacaoTemporalComAnoDaEra() {
+        var formato = DateTimeFormatter.ofPattern("dd/MM/yyyy G", Locale.ROOT);
+        var entrada = LocalDate.of(2024, 2, 29).format(formato);
+
+        verificaTransformacaoTextual("formatar_data(dd/MM/yyyy G, uuuu-MM-dd)", entrada, "2024-02-29");
+    }
+
+    private void verificaTransformacaoTextual(String nome, String entrada, String esperado) {
         // Arrange
         var regra = new RegraCampo("$.origem", "saida", TRANSFORMACAO, nome, true);
         var configuracao = config(regra);
@@ -69,7 +92,7 @@ class RegrasAvancadasTest {
     @ValueSource(strings = {"42.125", "42,125"})
     void gravaDecimalComoNumeroJson(String texto) {
         // Arrange
-        var regra = new RegraCampo("$.origem", "saida", TRANSFORMACAO, "para_decimal", true);
+        var regra = new RegraCampo("$.origem", "saida", TRANSFORMACAO, " para_decimal ", true);
         var configuracao = config(regra);
         var entrada = JSON.createObjectNode().put("origem", texto);
         var esperado = new BigDecimal("42.125");
@@ -89,14 +112,14 @@ class RegrasAvancadasTest {
             "'formatar_data(dd/MM/uuuu, uuuu-MM-dd)', 31/02/2024",
             "'formatar_data(uuuu-MM-dd, dd/MM/uuuu)', 2023-02-29",
             "'formatar_data(dd/MM/uuuu HH:mm:ssXXX, FHIR_DATE_TIME)', 31/02/2024 09:30:00-03:00",
-            "'formatar_data(uuuuMMdd, FHIR_DATE_TIME)', 20260115",
+            "'formatar_data(uuuuMMdd[ HHmmss], FHIR_DATE_TIME, UTC)', 20260115",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T09:30:00.-03:00",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T24:30:00-03:00",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T09:30:00",
             "'formatar_data(FHIR_DATE_TIME, dd/MM/uuuu HH:mm:ssXXX)', 2024-02-29T09:30Z",
             "para_decimal, '1.234,56'",
             "'formatar_data(uuuuMMdd, dd/MM/uuuu)', 20230229",
-            "'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME)', 20260115 093000",
+            "'formatar_data(uuuuMMdd HHmmss[XXX], FHIR_DATE_TIME)', 20260115 093000",
             "'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/New_York)', 20240310 023000",
             "'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/New_York)', 20241103 013000",
             "'formatar_data(uuuuMMdd HHmmssXXX, FHIR_DATE_TIME)', 20260115 093000+15:00"
@@ -125,7 +148,22 @@ class RegrasAvancadasTest {
             "formatar_data(uuuuMMdd, \"dd/MM/uuuu)",
             "formatar_data(uuuuMMdd, #)",
             "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Inexistente)",
-            "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, UTC, zonaOrigem=UTC)"
+            "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, UTC, zonaOrigem=UTC)",
+            "formatar_data(uuuuMMdd, FHIR_DATE_TIME)",
+            "formatar_data(uuuuMMdd, FHIR_DATE_TIME, UTC)",
+            "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME)",
+            "formatar_data(uuuuMMdd HHmmss, uuuu-MM-dd HH:mm:ss, zonaDestino=UTC)",
+            "formatar_data(uuuuMMdd HHmmss, uuuu-MM-dd'T'HH:mm:ssXXX)",
+            "formatar_data(uuuu-MM-dd'T'HH:mm:ss'Z', FHIR_DATE_TIME)",
+            "formatar_data(dd/MM/yyyy, uuuu-MM-dd)",
+            "formatar_data(uuuu-MM-dd, dd/MM/yyyy)",
+            "formatar_data(dd/MM/yyyy[ G], uuuu-MM-dd)",
+            "formatar_data([dd/MM/yyyy] [G], uuuu-MM-dd)",
+            "formatar_data(uuuuMMdd, dd/MM/uuuu, UTC)",
+            "formatar_data(uuuuMMdd, dd/MM/uuuu, zonaDestino=UTC)",
+            "formatar_data(uuuuMMdd, dd/MM/uuuu HH:mm:ss)",
+            "formatar_data(HH:mm:ss, HH:mm)",
+            "formatar_data(uuuu-MM-dd hh:mm:ss, FHIR_DATE_TIME, UTC)"
     })
     void rejeitaConfiguracaoInvalidaMesmoComEntradaOpcionalAusente(String parametro) {
         // Arrange
@@ -397,6 +435,88 @@ class RegrasAvancadasTest {
         assertNull(anterior.getCondicaoObrigatoriedade());
         assertEquals(esperado, resultado);
         assertEquals(CAMPO_OBRIGATORIO, falha.getCodigo());
+    }
+
+    @Test
+    void reutilizaInstanciasCompiladasDeJsonataEFormatadorTemporal() {
+        var expr1 = AvaliadorJsonata.compilar("($exists($valor) and $valor != null) ? $string($valor) : null");
+        var expr2 = AvaliadorJsonata.compilar("($exists($valor) and $valor != null) ? $string($valor) : null");
+        assertSame(expr1, expr2);
+
+        var fmt1 = CatalogoTransformacoes.resolver("formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza)");
+        var fmt2 = CatalogoTransformacoes.resolver(" formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza) ");
+        assertSame(fmt1, fmt2);
+    }
+
+    @Test
+    void executaRegrasAvancadasEmParaleloComIsolamentoDeEstado() throws Exception {
+        // Arrange
+        var dominio = new DominioValores("status_resultado", Map.of("LIBERADO", "final", "PARCIAL", "preliminary"));
+        var configuracao = new MapeamentoConfig(
+                List.of(new Mapeamento("Observation", List.of(), List.of(
+                        new RegraCampo("$.situacao", "status", DOMINIO, "status_resultado", true),
+                        new RegraCampo("$.coleta", "effectiveDateTime", TRANSFORMACAO,
+                                "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)",
+                                true),
+                        new RegraCampo("$.resultado", "valueQuantity.value", TRANSFORMACAO, "para_decimal",
+                                true, "situacao = 'LIBERADO'"),
+                        new RegraCampo("$.codigo", "identifier[0].value", EXPRESSAO,
+                                "$replace($valor, /[^0-9]/, '') & '-' & $raiz.lote", true),
+                        new RegraCampo("$", "recursao", EXPRESSAO,
+                                "($f := function($n){$n > 0 ? 1 + $f($n - 1) : 0}; $f(passos))", true)
+                ))),
+                List.of(dominio));
+
+        int threads = 8;
+        int iteracoes = 40;
+        var barreira = new CyclicBarrier(threads);
+        var executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Callable<Void>> tarefas = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                final int tid = t;
+                tarefas.add(() -> {
+                    barreira.await(10, TimeUnit.SECONDS);
+                    for (int i = 0; i < iteracoes; i++) {
+                        boolean liberado = (tid + i) % 2 == 0;
+                        int passos = (tid + i) % 6 + 1;
+                        int hora = 10 + (i % 10);
+                        int minuto = 10 + (tid % 10);
+                        String coleta = String.format("20260115 %02d%02d00", hora, minuto);
+                        String coletaUtcEsperada = String.format("2026-01-15T%02d:%02d:00Z", hora + 3, minuto);
+
+                        var entrada = JSON.createObjectNode()
+                                .put("situacao", liberado ? "LIBERADO" : "PARCIAL")
+                                .put("coleta", coleta)
+                                .put("codigo", "LAB-" + tid + "-" + i)
+                                .put("lote", "L" + tid)
+                                .put("passos", passos);
+                        if (liberado) {
+                            entrada.put("resultado", tid + "," + (i % 9 + 1));
+                        }
+
+                        var saida = motor.converter(entrada, "Observation", TO_FHIR, configuracao);
+
+                        assertEquals(liberado ? "final" : "preliminary", saida.path("status").asText());
+                        assertEquals(coletaUtcEsperada, saida.path("effectiveDateTime").asText());
+                        assertEquals(tid + "" + i + "-L" + tid, saida.at("/identifier/0/value").asText());
+                        assertEquals(passos, saida.path("recursao").asInt());
+                        if (liberado) {
+                            assertEquals(new BigDecimal(tid + "." + (i % 9 + 1)),
+                                    saida.at("/valueQuantity/value").decimalValue());
+                        } else {
+                            assertFalse(saida.has("valueQuantity"));
+                        }
+                    }
+                    return null;
+                });
+            }
+            for (var futuro : executor.invokeAll(tarefas, 30, TimeUnit.SECONDS)) {
+                futuro.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private MapeamentoConfig config(RegraCampo regra) {

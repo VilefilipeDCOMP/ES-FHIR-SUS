@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.engine;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.config.service.ConfigService;
 import br.ufs.fhirsus.map.FalhaConversao;
 import br.ufs.fhirsus.map.MapeamentoConfig;
@@ -7,6 +8,8 @@ import br.ufs.fhirsus.map.SentidoConversao;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -26,7 +29,7 @@ class MotorConversaoAdapterTest {
     @BeforeEach
     void setUp() {
         configService = mock(ConfigService.class);
-        when(configService.ativaComoModelo()).thenReturn(Optional.empty());
+        when(configService.ativaComoModelo()).thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
         adapter = new MotorConversaoAdapter(configService);
     }
 
@@ -39,8 +42,8 @@ class MotorConversaoAdapterTest {
                   "status": "active",
                   "intent": "order",
                   "subject": {"reference": "Patient/PAC-001"},
-                  "identifier": [{"value": "PED-001"}],
-                  "code": {"coding": [{"code": "EXAME-001"}]}
+                  "identifier": [{"system": "https://clinica.example/identificadores/pedidos", "value": "PED-001"}],
+                  "code": {"coding": [{"system": "http://loinc.org", "code": "2345-7"}]}
                 }
                 """);
 
@@ -64,46 +67,45 @@ class MotorConversaoAdapterTest {
         assertNotNull(fhir);
         assertEquals("Observation", fhir.path("resourceType").asText());
         assertEquals("final", fhir.path("status").asText());
-        assertEquals("EXAME-001", fhir.at("/code/coding/0/code").asText());
+        assertEquals("2345-7", fhir.at("/code/coding/0/code").asText());
+        assertEquals("http://loinc.org", fhir.at("/code/coding/0/system").asText());
         assertEquals(42.5, fhir.at("/valueQuantity/value").asDouble());
     }
 
     @Test
-    void deveRejeitarStatusSemEquivalenciaComExameConhecidoOuLocal() {
-        for (String codigo : new String[]{"LAB-042", "LAB-LOCAL"}) {
-            ObjectNode item = JSON.createObjectNode()
-                    .put("codigoExame", codigo)
-                    .put("situacao", "PRELIMINAR")
-                    .put("resultado", 42.5);
-            FalhaConversao falha = assertThrows(FalhaConversao.class,
-                    () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR));
+    void deveRejeitarStatusSemEquivalenciaComExameConhecido() {
+        ObjectNode item = JSON.createObjectNode()
+                .put("codigoExame", "LAB-042")
+                .put("situacao", "PRELIMINAR")
+                .put("resultado", 42.5);
 
-            assertEquals(FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA, falha.getCodigo());
-            assertEquals("$.situacao", falha.getCaminho());
-        }
+        FalhaConversao falha = assertThrows(FalhaConversao.class,
+                () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR));
+        assertEquals(FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA, falha.getCodigo());
+        assertEquals("$.situacao", falha.getCaminho());
     }
 
     @Test
-    void devePreservarCodigoLocalQuandoStatusTemEquivalencia() {
+    void deveRejeitarCodigoLocalMesmoQuandoStatusTemEquivalencia() {
         ObjectNode item = JSON.createObjectNode()
                 .put("codigoExame", "LAB-LOCAL")
                 .put("situacao", "LIBERADO")
                 .put("resultado", 42.5);
 
-        ObjectNode observation = adapter.converter(item, "Observation", SentidoConversao.TO_FHIR);
-
-        assertEquals("LAB-LOCAL", observation.at("/code/coding/0/code").asText());
-        assertEquals("final", observation.path("status").asText());
+        FalhaConversao falha = assertThrows(FalhaConversao.class,
+                () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR));
+        assertEquals(FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA, falha.getCodigo());
+        assertEquals("$.codigoExame", falha.getCaminho());
     }
 
     @Test
-    @DisplayName("Deve construir cabeçalho do recurso envelope DiagnosticReport de forma resiliente")
-    void deveConstruirDiagnosticReportResiliente() throws Exception {
+    @DisplayName("Deve aplicar as regras ativas ao DiagnosticReport")
+    void deveMapearDiagnosticReportComRegrasDoMvp() throws Exception {
         JsonNode respostaLab = JSON.readTree("""
                 {
-                  "status_execucao": "CONCLUIDO",
+                  "status_execucao": "PARCIAL",
                   "numero_protocolo_lab": "LAB-12345",
-                  "codigo_pedido": "PED-001"
+                  "conclusao": "Resultado sintético em análise."
                 }
                 """);
 
@@ -111,7 +113,10 @@ class MotorConversaoAdapterTest {
 
         assertNotNull(report);
         assertEquals("DiagnosticReport", report.path("resourceType").asText());
-        assertEquals("final", report.path("status").asText());
+        assertEquals("partial", report.path("status").asText());
+        assertEquals("LAB-12345", report.at("/identifier/0/value").asText());
+        assertEquals("11502-2", report.at("/code/coding/0/code").asText());
+        assertEquals("Resultado sintético em análise.", report.path("conclusion").asText());
         assertFalse(report.has("basedOn"));
     }
 
@@ -121,7 +126,7 @@ class MotorConversaoAdapterTest {
         JsonNode entrada = JSON.readTree("""
                 {
                   "resourceType": "ServiceRequest",
-                  "identifier": [{"value": "PED-999"}],
+                  "identifier": [{"system": "https://clinica.example/identificadores/pedidos", "value": "PED-999"}],
                   "code": {"coding": [{"code": "CODIGO_INEXISTENTE"}]}
                 }
                 """);
@@ -169,5 +174,163 @@ class MotorConversaoAdapterTest {
 
         assertEquals("PED-CUSTOM-77", legado.path("pedidoCustom").asText());
         verify(configService, atLeastOnce()).ativaComoModelo();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[]",
+            "[{\"resourceType\":\"ServiceRequest\",\"id\":\"PED-001\"}]",
+            "\"escalar\"",
+            "123",
+            "null",
+            "{\"resourceType\":\"ServiceRequest\",\"id\":[\"array\"],\"identifier\":\"texto\",\"code\":\"texto\"}",
+            "{\"resourceType\":\"ServiceRequest\",\"code\":[\"array\"]}",
+            "{\"resourceType\":\"ServiceRequest\",\"code\":{\"coding\":[\"nao-objeto\",123,null],\"text\":[\"nao-string\"]}}"
+    })
+    @DisplayName("Não deve lançar ClassCastException em normalizarPayload para entradas não-objeto ou malformadas")
+    void naoDeveLancarClassCastExceptionParaEntradasNaoObjetoOuMalformadas(String jsonInvalido) {
+        JsonNode entrada = JSON.readTree(jsonInvalido);
+
+        assertThrows(FalhaConversao.class,
+                () -> adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO));
+    }
+
+    @Test
+    @DisplayName("Deve usar fallback de id com system da clínica quando ServiceRequest não tiver identifier válido")
+    void deveUsarFallbackDeIdComSystemDaClinicaQuandoNaoHouverIdentifierValido() {
+        JsonNode entrada = JSON.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-ID-001",
+                  "status": "active",
+                  "intent": "order",
+                  "subject": {"reference": "Patient/PAC-001"},
+                  "identifier": [{"system": "https://clinica.example/identificadores/pedidos"}, {"value": "  "}],
+                  "code": {"coding": [{"system": "http://loinc.org", "code": "2345-7"}]}
+                }
+                """);
+
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+
+        assertEquals("PED-ID-001", legado.path("numeroPedido").asText());
+        assertEquals("LAB-042", legado.path("codigoExame").asText());
+    }
+
+    @Test
+    @DisplayName("Não deve mascarar identifier de outro system usando id como fallback silencioso")
+    void naoDeveMascararIdentifierDeOutroSistemaUsandoId() {
+        JsonNode entrada = JSON.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-ID-001",
+                  "status": "active",
+                  "intent": "order",
+                  "subject": {"reference": "Patient/PAC-001"},
+                  "identifier": [{"system": "https://clinica.example/identificadores/externos", "value": "EXT-999"}],
+                  "code": {"coding": [{"system": "http://loinc.org", "code": "2345-7"}]}
+                }
+                """);
+
+        FalhaConversao falha = assertThrows(FalhaConversao.class,
+                () -> adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO));
+
+        assertEquals(FalhaConversao.Codigo.CAMPO_OBRIGATORIO, falha.getCodigo());
+        assertEquals("numeroPedido", falha.getCaminho());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"text\":\"2345-7\"}",
+            "{\"coding\":[],\"text\":\"2345-7\"}",
+            "{\"coding\":[{\"system\":\"http://loinc.org\"},{\"code\":\"  \"}],\"text\":\"2345-7\"}",
+            "{\"coding\":[\"nao-objeto\",null],\"text\":\"2345-7\"}"
+    })
+    @DisplayName("Deve usar code.text com segurança quando coding for ausente, vazio, incompleto ou não-objeto")
+    void deveUsarCodeTextQuandoCodingNaoTiverCodigoValido(String codeJson) {
+        JsonNode entrada = JSON.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "status": "active",
+                  "intent": "order",
+                  "subject": {"reference": "Patient/PAC-001"},
+                  "identifier": [{"system": "https://clinica.example/identificadores/pedidos", "value": "PED-001"}],
+                  "code": %s
+                }
+                """.formatted(codeJson));
+
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+
+        assertEquals("PED-001", legado.path("numeroPedido").asText());
+        assertEquals("LAB-042", legado.path("codigoExame").asText());
+    }
+
+    @Test
+    @DisplayName("Deve priorizar coding válido após itens incompletos sem sobrescrever com code.text")
+    void devePriorizarCodingValidoAposItemIncompletoSemSobrescreverComCodeText() {
+        JsonNode entrada = JSON.readTree("""
+                {
+                  "resourceType": "ServiceRequest",
+                  "status": "active",
+                  "intent": "order",
+                  "subject": {"reference": "Patient/PAC-001"},
+                  "identifier": [
+                    null,
+                    {"system": "https://clinica.example/identificadores/externos"},
+                    {"system": "https://clinica.example/identificadores/pedidos", "value": "PED-MULTI-01"}
+                  ],
+                  "code": {
+                    "coding": [
+                      {"system": "http://loinc.org"},
+                      "nao-objeto",
+                      {"system": "http://loinc.org", "code": "2345-7"}
+                    ],
+                    "text": "Glicemia em jejum"
+                  }
+                }
+                """);
+
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+
+        assertEquals("PED-MULTI-01", legado.path("numeroPedido").asText());
+        assertEquals("LAB-042", legado.path("codigoExame").asText());
+    }
+
+    @Test
+    @DisplayName("Deve refletir troca dinâmica de configuração imediatamente entre requisições")
+    void deveRefletirTrocaDinamicaDeConfiguracaoImediatamente() throws Exception {
+        MapeamentoConfig v1 = JSON.readValue("""
+                {
+                  "mapeamentos": [{
+                    "recurso": "ServiceRequest",
+                    "toLegado": [{"caminhoOrigem": "$.identifier[0].value", "caminhoDestino": "pedidoV1", "tipoConversao": "DIRETA", "obrigatorio": true}],
+                    "toFHIR": []
+                  }],
+                  "dominios": []
+                }
+                """, MapeamentoConfig.class);
+        MapeamentoConfig v2 = JSON.readValue("""
+                {
+                  "mapeamentos": [{
+                    "recurso": "ServiceRequest",
+                    "toLegado": [{"caminhoOrigem": "$.identifier[0].value", "caminhoDestino": "pedidoV2", "tipoConversao": "DIRETA", "obrigatorio": true}],
+                    "toFHIR": []
+                  }],
+                  "dominios": []
+                }
+                """, MapeamentoConfig.class);
+
+        JsonNode entrada = JSON.readTree("""
+                {"resourceType": "ServiceRequest", "identifier": [{"value": "PED-900"}]}
+                """);
+
+        when(configService.ativaComoModelo()).thenReturn(Optional.of(v1));
+        ObjectNode res1 = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        assertEquals("PED-900", res1.path("pedidoV1").asText());
+        assertFalse(res1.has("pedidoV2"));
+
+        when(configService.ativaComoModelo()).thenReturn(Optional.of(v2));
+        ObjectNode res2 = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        assertEquals("PED-900", res2.path("pedidoV2").asText());
+        assertFalse(res2.has("pedidoV1"));
     }
 }

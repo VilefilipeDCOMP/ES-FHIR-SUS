@@ -68,6 +68,19 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(outcome);
     }
 
+    @ExceptionHandler(ConfiguracaoConversaoIndisponivelException.class)
+    public ResponseEntity<OperationOutcomeDto> handleConfiguracaoConversaoIndisponivel(
+            ConfiguracaoConversaoIndisponivelException ex) {
+        var motivo = ex.getMotivo();
+        String tipo = switch (motivo) {
+            case SEM_CONFIG_ATIVA -> "processing";
+            case BANCO_INDISPONIVEL -> "transient";
+        };
+        OperationOutcomeDto outcome = OperationOutcomeDto.of(
+                "error", tipo, "[" + motivo + "] " + ex.getMessage(), null);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(outcome);
+    }
+
     @ExceptionHandler(InvalidClinicalOutputException.class)
     public ResponseEntity<OperationOutcomeDto> handleInvalidClinicalOutput(InvalidClinicalOutputException ex) {
         OperationOutcomeDto outcome = OperationOutcomeDto.of("error", "exception", ex.getMessage(), ex.getCampo());

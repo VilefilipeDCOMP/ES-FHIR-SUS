@@ -1,15 +1,15 @@
 openapi: 3.0.3
 info:
   title: FHIR SUS+ Gateway API
-  description: API Gateway REST síncrono para interoperabilidade entre sistemas clínicos e laboratórios no padrão HL7 FHIR R4. Recorte exclusivo Projeto Integrador P3.
-  version: 1.0.0-P3
+  description: API Gateway REST síncrono para interoperabilidade entre sistemas clínicos e laboratórios no padrão HL7 FHIR R4, incluindo endpoints de configuração de mapeamento e auditoria.
+  version: 1.0.0
   contact:
     name: Bruno Carvalho Santana Rocha (@BrunocsRocha)
 paths:
   /api/v1/health:
     get:
       summary: Health Check da API Gateway
-      description: Retorna o status operacional da instância do Gateway e metadados do P3.
+      description: Retorna o status operacional da instância do Gateway e metadados do fluxo clínico.
       responses:
         '200':
           description: Instância operacional (UP)
@@ -18,10 +18,22 @@ paths:
               schema:
                 $ref: '#/components/schemas/HealthStatus'
 
+  /actuator/health:
+    get:
+      summary: Health Check do Spring Actuator
+      description: Retorna o estado de saúde da aplicação e de suas dependências (banco de dados e disco).
+      responses:
+        '200':
+          description: Aplicação saudável (UP)
+          content:
+            application/json:
+              schema:
+                type: object
+
   /api/v1/clinical/requests:
     post:
       summary: Recepção de Solicitação Clínica (Exames Laboratoriais)
-      description: Recebe solicitação clínica em formato FHIR R4 (Bundle collection ou ServiceRequest isolado), valida e orquestra o ciclo síncrono.
+      description: Recebe solicitação clínica em formato FHIR R4 (Bundle collection ou ServiceRequest isolado), valida, converte e orquestra o ciclo síncrono com o laboratório.
       requestBody:
         required: true
         content:
@@ -38,22 +50,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BundleResponse'
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/BundleResponse'
         '400':
-          description: Requisição sintaticamente inválida ou JSON malformado.
+          description: JSON malformado, payload vazio ou recurso estruturalmente inválido no validador FHIR R4.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+            application/fhir+json:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
         '422':
-          description: Recurso semanticamente inválido ou campos obrigatórios ausentes.
+          description: >-
+            Recurso semanticamente inválido, campos obrigatórios ausentes ou falha de conversão.
+            Código sem equivalência na ida ou na volta retorna
+            issue.code `not-supported` e o diagnóstico `CODIGO_SEM_EQUIVALENCIA`.
+            Mapeamento ausente retorna issue.code `processing` e o diagnóstico `MAPEAMENTO_INEXISTENTE`.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
-        '502':
-          description: Falha ou indisponibilidade no laboratório simulado.
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '500':
+          description: >-
+            A saída clínica gerada pelo mapeamento não atende ao contrato FHIR R4.
+            Retorna um OperationOutcome com issue.code `exception`.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '502':
+          description: Falha ou indisponibilidade no laboratório remoto/simulado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '503':
+          description: >-
+            Configuração ativa ausente retorna issue.code `processing` e o diagnóstico `SEM_CONFIG_ATIVA`.
+            Banco de configurações indisponível retorna issue.code `transient` e o diagnóstico
+            `BANCO_INDISPONIVEL`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+            application/fhir+json:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
         '504':
@@ -62,6 +110,82 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+
+  /api/config:
+    post:
+      summary: Salvar e ativar nova versão de configuração de mapeamento
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Configuração validada, persistida e marcada como ativa.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigVersaoResumo'
+        '400':
+          description: Erro de sintaxe JSON na configuração enviada (CONFIG_SINTAXE).
+        '422':
+          description: Configuração semanticamente inválida (CONFIG_INVALIDA).
+
+  /api/config/validar:
+    post:
+      summary: Validar configuração de mapeamento sem persistir
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Configuração válida (`{"valida": true}`).
+        '400':
+          description: Erro de sintaxe JSON (CONFIG_SINTAXE).
+        '422':
+          description: Configuração semanticamente inválida (CONFIG_INVALIDA).
+
+  /api/config/ativa:
+    get:
+      summary: Consultar configuração de mapeamento ativa
+      responses:
+        '200':
+          description: Retorna a versão ativa e seu conteúdo JSON.
+        '404':
+          description: Nenhuma configuração ativa cadastrada (SEM_CONFIG_ATIVA).
+
+  /api/config/versoes:
+    get:
+      summary: Listar versões de configuração registradas
+      responses:
+        '200':
+          description: Lista de versões ordenadas da mais recente para a mais antiga.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConfigVersaoResumo'
+
+  /api/auditoria:
+    get:
+      summary: Consultar trilha de auditoria das ativações de configuração
+      responses:
+        '200':
+          description: Histórico de alterações de versão ativa.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
 
 components:
   schemas:
@@ -79,9 +203,28 @@ components:
           example: FHIR-SUS+
         versao:
           type: string
-          example: 1.0.0-P3
+          example: 1.0.0
         detalhes:
           type: object
+
+    ConfigVersaoResumo:
+      type: object
+      properties:
+        versao:
+          type: integer
+          example: 1
+        ativa:
+          type: boolean
+          example: true
+        validada:
+          type: boolean
+          example: true
+        criadoEm:
+          type: string
+          format: date-time
+        criadoPor:
+          type: string
+          example: sistema-demo
 
     BundleResponse:
       type: object

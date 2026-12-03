@@ -23,6 +23,7 @@ final class FormatacaoTemporal {
     private static final int LIMITE_OFFSET_FHIR_SEGUNDOS = 14 * 60 * 60;
     private static final DateTimeFormatter LER_DATA_HORA_FHIR = formatoDataHoraFhir(1);
     private static final DateTimeFormatter FORMATAR_DATA_HORA_FHIR = formatoDataHoraFhir(0);
+    private static final PadraoAnalisado PADRAO_FHIR = new PadraoAnalisado(true, true, true, true, true);
     private static final Pattern CHAMADA = Pattern.compile("formatar_data\\((.*)\\)");
     private static final Pattern ARGUMENTO = Pattern.compile("\\s*(?:\"((?:[^\"]|\"\")*)\"|([^\",()]+?))\\s*(,|$)");
 
@@ -43,9 +44,18 @@ final class FormatacaoTemporal {
         String formatoDestino = argumentos.get(1);
         boolean origemFhir = FHIR_DATE_TIME.equals(formatoOrigem);
         boolean destinoFhir = FHIR_DATE_TIME.equals(formatoDestino);
-        DateTimeFormatter origem = origemFhir ? LER_DATA_HORA_FHIR : criarFormatador(formatoOrigem);
-        DateTimeFormatter destino = destinoFhir ? FORMATAR_DATA_HORA_FHIR : criarFormatador(formatoDestino);
+        FormatadorCompilado origemCompilado = origemFhir
+                ? new FormatadorCompilado(LER_DATA_HORA_FHIR, PADRAO_FHIR)
+                : criarFormatador(formatoOrigem, true);
+        FormatadorCompilado destinoCompilado = destinoFhir
+                ? new FormatadorCompilado(FORMATAR_DATA_HORA_FHIR, PADRAO_FHIR)
+                : criarFormatador(formatoDestino, false);
         Fusos zonas = lerFusos(argumentos.subList(2, argumentos.size()));
+
+        validarCompatibilidade(origemCompilado.padrao(), destinoCompilado.padrao(), destinoFhir, zonas);
+
+        DateTimeFormatter origem = origemCompilado.formatador();
+        DateTimeFormatter destino = destinoCompilado.formatador();
 
         return valor -> {
             TemporalAccessor lido = origem.parse(valor);
@@ -90,8 +100,136 @@ final class FormatacaoTemporal {
         return argumentos;
     }
 
-    private static DateTimeFormatter criarFormatador(String formato) {
-        return DateTimeFormatter.ofPattern(formato, Locale.ROOT).withResolverStyle(ResolverStyle.STRICT);
+    private static FormatadorCompilado criarFormatador(String formato, boolean ehOrigem) {
+        DateTimeFormatter formatador = DateTimeFormatter.ofPattern(formato, Locale.ROOT)
+                .withResolverStyle(ResolverStyle.STRICT);
+        return new FormatadorCompilado(formatador, analisarPadrao(formato, ehOrigem));
+    }
+
+    private static PadraoAnalisado analisarPadrao(String formato, boolean validarHoraEstrita) {
+        boolean emAspas = false;
+        int profundidadeOpcional = 0;
+        List<int[]> niveis = new ArrayList<>();
+        niveis.add(new int[4]); // [temY, temG, temHora12, temAmPm]
+
+        boolean temAno = false;
+        boolean temDia = false;
+        boolean podeTerHora = false;
+        boolean exigeHora = false;
+        boolean podeTerFuso = false;
+        boolean exigeFuso = false;
+
+        for (int i = 0; i < formato.length(); i++) {
+            char c = formato.charAt(i);
+            if (c == '\'') {
+                if (i + 1 < formato.length() && formato.charAt(i + 1) == '\'') {
+                    i++;
+                } else {
+                    emAspas = !emAspas;
+                }
+                continue;
+            }
+            if (emAspas) {
+                continue;
+            }
+            if (c == '[') {
+                profundidadeOpcional++;
+                niveis.add(new int[4]);
+                continue;
+            }
+            if (c == ']') {
+                profundidadeOpcional--;
+                int[] fechado = niveis.remove(niveis.size() - 1);
+                int[] pai = niveis.get(niveis.size() - 1);
+                if (fechado[0] != 0 && fechado[1] == 0) {
+                    pai[0] = 1;
+                }
+                if (fechado[2] != 0 && fechado[3] == 0) {
+                    pai[2] = 1;
+                }
+                continue;
+            }
+
+            int[] atual = niveis.get(niveis.size() - 1);
+            if (c == 'y') {
+                atual[0] = 1;
+                temAno = true;
+            } else if (c == 'G') {
+                atual[1] = 1;
+            } else if (c == 'u' || c == 'Y') {
+                temAno = true;
+            } else if (c == 'd' || c == 'D' || c == 'E' || c == 'e' || c == 'c') {
+                temDia = true;
+            } else if (c == 'h' || c == 'K') {
+                atual[2] = 1;
+                podeTerHora = true;
+                if (profundidadeOpcional == 0) {
+                    exigeHora = true;
+                }
+            } else if (c == 'a') {
+                atual[3] = 1;
+                if (profundidadeOpcional == 0) {
+                    exigeHora = true;
+                }
+            } else if (ehLetraResolucaoHora(c)) {
+                podeTerHora = true;
+                if (profundidadeOpcional == 0) {
+                    exigeHora = true;
+                }
+            } else if (ehLetraComplementoHora(c)) {
+                if (profundidadeOpcional == 0) {
+                    exigeHora = true;
+                }
+            } else if (ehLetraDeFuso(c)) {
+                podeTerFuso = true;
+                if (profundidadeOpcional == 0) {
+                    exigeFuso = true;
+                }
+            }
+        }
+
+        int[] raiz = niveis.get(0);
+        if (raiz[0] != 0 && raiz[1] == 0) {
+            throw new IllegalArgumentException(
+                    "Padrão incompatível com modo estrito: use 'uuuu' para ano ou inclua a era 'G'.");
+        }
+        if (validarHoraEstrita && raiz[2] != 0 && raiz[3] == 0) {
+            throw new IllegalArgumentException(
+                    "Padrão de origem incompatível com modo estrito: use 'HH' ou inclua o marcador 'a' (AM/PM).");
+        }
+        return new PadraoAnalisado(temAno && temDia, podeTerHora, exigeHora, podeTerFuso, exigeFuso);
+    }
+
+    private static boolean ehLetraResolucaoHora(char c) {
+        return c == 'H' || c == 'k' || c == 'A' || c == 'N';
+    }
+
+    private static boolean ehLetraComplementoHora(char c) {
+        return c == 'm' || c == 's' || c == 'S' || c == 'n' || c == 'B';
+    }
+
+    private static boolean ehLetraDeFuso(char c) {
+        return c == 'V' || c == 'z' || c == 'O' || c == 'X' || c == 'x' || c == 'Z';
+    }
+
+    private static void validarCompatibilidade(
+            PadraoAnalisado origem, PadraoAnalisado destino, boolean destinoFhir, Fusos zonas) {
+        if (!origem.temDataCompleta()) {
+            throw new IllegalArgumentException("O formato de origem deve conter ano e dia.");
+        }
+        if (destinoFhir && !origem.podeTerHora()) {
+            throw new IllegalArgumentException("O destino FHIR_DATE_TIME exige formato de origem com data e hora.");
+        }
+        if ((zonas.origem() != null || zonas.destino() != null) && !origem.podeTerHora()) {
+            throw new IllegalArgumentException("Fusos de origem ou destino exigem formato de origem com hora.");
+        }
+        if (!origem.podeTerHora() && (destino.exigeHora() || destino.exigeFuso())) {
+            throw new IllegalArgumentException("O formato de destino exige hora ou fuso ausentes na origem.");
+        }
+        if ((destinoFhir || zonas.destino() != null || destino.exigeFuso())
+                && !origem.podeTerFuso() && zonas.origem() == null) {
+            throw new IllegalArgumentException("Informe zonaOrigem ou inclua fuso/offset no formato de origem.");
+        }
     }
 
     private static DateTimeFormatter formatoDataHoraFhir(int minimoDigitosFracao) {
@@ -163,4 +301,9 @@ final class FormatacaoTemporal {
     }
 
     private record Fusos(ZoneId origem, ZoneId destino) {}
+
+    private record PadraoAnalisado(
+            boolean temDataCompleta, boolean podeTerHora, boolean exigeHora, boolean podeTerFuso, boolean exigeFuso) {}
+
+    private record FormatadorCompilado(DateTimeFormatter formatador, PadraoAnalisado padrao) {}
 }

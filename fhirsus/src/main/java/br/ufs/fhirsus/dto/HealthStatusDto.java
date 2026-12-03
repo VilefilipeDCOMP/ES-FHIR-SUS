@@ -15,9 +15,9 @@ public record HealthStatusDto(
                 "UP",
                 Instant.now(),
                 "FHIR-SUS+",
-                "1.0.0-P3",
+                "1.0.0",
                 Map.of(
-                        "recorte", "P3-Demonstracao",
+                        "recorte", "Gateway-Clinico",
                         "fluxo", "ServiceRequest - Legado - Lab - DiagnosticReport/Observation",
                         "padrao", "HL7 FHIR R4"
                 )

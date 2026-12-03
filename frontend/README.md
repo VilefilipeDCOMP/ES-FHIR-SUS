@@ -1,12 +1,12 @@
-# Front-end FHIR SUS+ (Incremento P3)
+# Front-end FHIR SUS+
 
-Módulo 04: Front-end e Interface de Mapeamento De-Para (`FHIR R4 <-> JSON Legado`).
+Módulo de interface para edição, validação, teste e versionamento de regras de mapeamento De-Para (`FHIR R4 <-> JSON Legado`).
 
 ## Visão Geral
-Este módulo implementa a interface do usuário para mapeamento bidirecional de dados laboratoriais, edição, validação estrutural em tempo de execução via Zod, teste de conversão e importação/exportação de configurações (UC-02, UC-04, RF002, RF006, RF009, RF011, RF012, RF013).
+Este módulo implementa a interface do usuário para mapeamento bidirecional de dados laboratoriais, edição, validação estrutural em tempo de execução, teste de conversão e importação/exportação de configurações (UC-02, UC-04, RF002, RF006, RF009, RF011, RF012, RF013).
 
 - **Ambiente:** Local com dados sintéticos (`sistema-demo`).
-- **Autenticação:** Sem autenticação (`DT01` adiada para P4).
+- **Autenticação:** Sem autenticação na interface atual.
 - **Regras do Motor:** `COPIAR` e `TABELA` em caminhos simples (`DT05`).
 - **Recursos FHIR R4:** 8 recursos oficiais (`ServiceRequest`, `DiagnosticReport`, `Observation`, `Patient`, etc.).
 

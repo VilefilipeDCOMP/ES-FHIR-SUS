@@ -3,6 +3,7 @@ package br.ufs.fhirsus.service;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.ConversionEngine;
 import br.ufs.fhirsus.exception.InvalidClinicalOutputException;
+import br.ufs.fhirsus.map.MapeamentoConfig;
 import br.ufs.fhirsus.map.SentidoConversao;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
 import br.ufs.fhirsus.validator.ServiceRequestValidator;
@@ -75,10 +76,12 @@ public class ClinicalOrchestratorService {
         log.info("[FILTRO 1 - VALIDACAO FHIR]: Entrada validada com sucesso!");
 
         // Filtro 2: Conversão FHIR -> Legado
+        MapeamentoConfig configuracao = conversionEngine.obterConfiguracaoAtiva();
         ObjectNode pedidoLegado = conversionEngine.converter(
                 input.serviceRequestNode(),
                 "ServiceRequest",
-                SentidoConversao.TO_LEGADO
+                SentidoConversao.TO_LEGADO,
+                configuracao
         );
         log.info("[FILTRO 2 - CONVERSAO FHIR -> LEGADO (CT-02)]: Conversao concluida");
 
@@ -100,7 +103,7 @@ public class ClinicalOrchestratorService {
 
         // Filtros 4 & 5: Conversão Legado -> FHIR e Composição do Bundle final
         log.info("[FILTRO 4 - CONVERSAO LEGADO -> FHIR (CT-02)]: Transformando itens em Observation e DiagnosticReport");
-        ObjectNode bundleFinal = montarBundleLaudoFinal(input, respostaLab);
+        ObjectNode bundleFinal = montarBundleLaudoFinal(input, respostaLab, configuracao);
 
         log.info("[FILTRO 5 - MONTAGEM E CORRELACAO DO BUNDLE FHIR R4 (UC-01)]:");
         log.info("  -> Total de entradas: {}",
@@ -129,7 +132,8 @@ public class ClinicalOrchestratorService {
         return bundleFinal;
     }
 
-    private ObjectNode montarBundleLaudoFinal(ServiceRequestValidator.ValidClinicalInput input, JsonNode respostaLab) {
+    private ObjectNode montarBundleLaudoFinal(
+            ServiceRequestValidator.ValidClinicalInput input, JsonNode respostaLab, MapeamentoConfig configuracao) {
         ObjectNode bundle = objectMapper.createObjectNode();
         bundle.put("resourceType", "Bundle");
         bundle.put("id", "bundle-laudo-" + UUID.randomUUID());
@@ -142,7 +146,13 @@ public class ClinicalOrchestratorService {
         String uuidReport = "urn:uuid:" + UUID.randomUUID();
 
         // 1. Converte e enriquece DiagnosticReport
-        ObjectNode diagnosticReport = conversionEngine.converter(respostaLab, "DiagnosticReport", SentidoConversao.TO_FHIR);
+        ObjectNode diagnosticReport = conversionEngine.converter(
+                respostaLab, "DiagnosticReport", SentidoConversao.TO_FHIR, configuracao);
+        if (!"DiagnosticReport".equals(diagnosticReport.path("resourceType").asText())) {
+            throw new InvalidClinicalOutputException(
+                    "O mapeamento do laudo deve gerar um DiagnosticReport.",
+                    "Bundle.entry[0].resource.resourceType");
+        }
         diagnosticReport.put("id", uuidReport.replace("urn:uuid:", ""));
         if (input.subject() != null && input.subject().isObject()) {
             diagnosticReport.set("subject", input.subject().deepCopy());
@@ -182,7 +192,8 @@ public class ClinicalOrchestratorService {
                 }
 
                 String uuidObs = "urn:uuid:" + UUID.randomUUID();
-                ObjectNode observation = conversionEngine.converter(itemNormalizado, "Observation", SentidoConversao.TO_FHIR);
+                ObjectNode observation = conversionEngine.converter(
+                        itemNormalizado, "Observation", SentidoConversao.TO_FHIR, configuracao);
                 observation.put("id", uuidObs.replace("urn:uuid:", ""));
                 aplicarResultado(observation, resultado);
 
@@ -218,11 +229,20 @@ public class ClinicalOrchestratorService {
         if (!input.serviceRequestFullUrl().isBlank()) {
             return reference.put("reference", input.serviceRequestFullUrl());
         }
-        String id = input.serviceRequestNode().path("id").asText("");
-        if (!id.isBlank()) {
+        String id = ServiceRequestValidator.textoNaoVazio(input.serviceRequestNode().path("id"));
+        if (id != null) {
             return reference.put("reference", "ServiceRequest/" + id);
         }
-        return reference.set("identifier", input.serviceRequestNode().at("/identifier/0").deepCopy());
+        ObjectNode identifierValido = ServiceRequestValidator.primeiroItemValido(
+                input.serviceRequestNode().path("identifier"), "value");
+        if (identifierValido != null) {
+            return reference.set("identifier", identifierValido.deepCopy());
+        }
+        JsonNode fallback = input.serviceRequestNode().at("/identifier/0");
+        if (!fallback.isMissingNode()) {
+            reference.set("identifier", fallback.deepCopy());
+        }
+        return reference;
     }
 
     private JsonNode obterResultado(JsonNode item) {

@@ -443,7 +443,7 @@
           "caminhoOrigem": "$.valueQuantity.value",
           "caminhoDestino": "resultado",
           "tipoConversao": "EXPRESSAO",
-          "parametroConversao": "$exists($valor) ? $replace($string($valor), '.', ',') : null",
+          "parametroConversao": "($exists($valor) and $valor != null) ? $replace($string($valor), '.', ',') : null",
           "obrigatorio": true,
           "condicaoObrigatoriedade": "status = 'final'"
         },
