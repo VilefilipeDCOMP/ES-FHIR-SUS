@@ -2,11 +2,13 @@ package br.ufs.fhirsus.config;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-
-import br.ufs.fhirsus.map.TipoConversao;
-import org.junit.jupiter.api.Test;
 import br.ufs.fhirsus.config.domain.ConfigParser;
 import br.ufs.fhirsus.config.domain.ConfigSintaxeException;
+import br.ufs.fhirsus.config.domain.RequisicaoTesteInvalidaException;
+import br.ufs.fhirsus.map.SentidoConversao;
+import br.ufs.fhirsus.map.TipoConversao;
+import java.math.BigDecimal;
+import org.junit.jupiter.api.Test;
 
 class ConfigParserTest {
     private final ConfigParser parser = new ConfigParser();
@@ -47,5 +49,34 @@ class ConfigParserTest {
     void chaveRepetidaEErroDeSintaxe() {
         assertThrows(ConfigSintaxeException.class,
                 () -> parser.parse("{\"mapeamentos\":[],\"mapeamentos\":[]}"));
+    }
+
+    @Test
+    void parseTesteConverteOsDoisSentidosEPreservaDecimais() {
+        var configValida = Fixtures.ler("config-valida.json");
+
+        var ida = parser.parseTeste("""
+                {"config":%s,"recurso":"Patient","sentido":"FHIR_PARA_LEGADO","exemploJson":{"name":[{"text":"Ana"}]}}
+                """.formatted(configValida));
+        assertEquals("Patient", ida.recurso());
+        assertEquals(SentidoConversao.TO_LEGADO, ida.sentido());
+        assertEquals("Ana", ida.exemploJson().at("/name/0/text").asString());
+
+        var volta = parser.parseTeste("""
+                {"config":%s,"recurso":"Observation","sentido":"LEGADO_PARA_FHIR","exemploJson":{"resultado":92.4}}
+                """.formatted(configValida));
+        assertEquals("Observation", volta.recurso());
+        assertEquals(SentidoConversao.TO_FHIR, volta.sentido());
+        assertEquals(new BigDecimal("92.4"), volta.exemploJson().get("resultado").decimalValue());
+    }
+
+    @Test
+    void parseTesteRejeitaCamposAusentesSentidoInvalidoOuPropriedadeDesconhecida() {
+        var incompleta = assertThrows(RequisicaoTesteInvalidaException.class,
+                () -> parser.parseTeste("{\"config\":null,\"recurso\":\" \",\"sentido\":\"INVALIDO\",\"exemploJson\":[]}"));
+        assertEquals(4, incompleta.getErros().size());
+
+        assertThrows(ConfigSintaxeException.class,
+                () -> parser.parseTeste("{\"extra\":1}"));
     }
 }

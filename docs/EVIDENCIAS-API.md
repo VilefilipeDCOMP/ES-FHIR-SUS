@@ -3,7 +3,7 @@
 **Frente:** API / Gateway · **Responsável:** Bruno Carvalho Santana Rocha (@BrunocsRocha)  
 **Data da Execução:** 22/11/2026 · **Ambiente:** Java 21 / Spring Boot 4.0.10 / Maven 3.9  
 
-[Aceite da CONV-01 no P4](#aceite-da-conv-01-no-p4) · [Evidência da CONV-02 no P4](#evidência-da-conv-02-no-p4) · [Evidência da CONV-03 no P4](#evidência-da-conv-03-no-p4)
+[Aceite da CONV-01 no P4](#aceite-da-conv-01-no-p4) · [Evidência da CONV-02 no P4](#evidência-da-conv-02-no-p4) · [Evidência da CONV-03 no P4](#evidência-da-conv-03-no-p4) · [Evidência da CONV-04 no P4](#evidência-da-conv-04-no-p4)
 
 ---
 
@@ -157,3 +157,66 @@ Em 02/12/2026, os [testes HTTP da CONV-03](../fhirsus/src/test/java/br/ufs/fhirs
 - `mvn -o -B -pl fhirsus verify` executou **290 testes** com zero falhas, erros ou testes ignorados.
 - Os quatro cenários HTTP da CONV-03 também passaram no PostgreSQL 18.6 local após as migrações V1 e V2.
 - `npm run check` concluiu a checagem do frontend com **52 testes aprovados** em Node 24.22.3. O teste de contrato validou a paridade da configuração sintética da demo entre o frontend e o backend.
+
+## Evidência da CONV-04 no P4
+
+A branch `feature/testar-conversao`, baseada em `60fd44c`, expõe `POST /api/config/testar` no `ConfigController`. O endpoint recebe o rascunho do editor e o converte com o `MotorConversao`, usando as regras recebidas na requisição. A chamada não lê nem grava no banco, não registra auditoria e não chama o laboratório. A entrega cobre apenas o backend. A integração do botão Testar pertence à FE-01.
+
+### Contrato
+
+A requisição segue o corpo que `frontend/src/services/httpMappingApi.ts` já envia:
+
+```json
+{
+  "config": { "mapeamentos": [ ... ], "dominios": [ ... ] },
+  "recurso": "Observation",
+  "sentido": "FHIR_PARA_LEGADO",
+  "exemploJson": { "resourceType": "Observation", ... }
+}
+```
+
+`sentido` aceita `FHIR_PARA_LEGADO` (motor `TO_LEGADO`) e `LEGADO_PARA_FHIR` (motor `TO_FHIR`). O rascunho passa pelo `ConfigParser` e pelo `ConfigValidator`, os mesmos de `POST /api/config/validar`.
+
+| Situação | HTTP | Corpo |
+|---|---:|---|
+| Conversão concluída | `200` | `{ "valido": true, "erros": [], "resultado": { ... } }`, com `resultado` igual à saída de `MotorConversao.converter` |
+| Campo ausente, `sentido` desconhecido ou `exemploJson` que não é objeto | `400` | `erro: REQUISICAO_INVALIDA` e `detalhes[{ caminho, mensagem }]` |
+| JSON malformado, campo desconhecido ou tipo de conversão desconhecido no rascunho | `400` | `erro: CONFIG_SINTAXE` |
+| Rascunho reprovado pelo `ConfigValidator` | `422` | `erro: CONFIG_INVALIDA` e `detalhes[{ caminho, mensagem }]` com caminhos `mapeamentos[i].toFHIR[j]...` |
+| Falha de conversão no motor | `422` | `erro: FALHA_CONVERSAO`, `codigo` (`FalhaConversao.Codigo`), `caminho`, `mensagem` e `detalhes[{ caminho, codigo, mensagem }]` |
+
+O formato `detalhes[{ caminho, mensagem }]` é o mesmo que o editor já interpreta em `/validar` e `/config`.
+
+### Testes de aceite
+
+Os testes estão em [TestarConversaoControllerTest](../fhirsus/src/test/java/br/ufs/fhirsus/config/TestarConversaoControllerTest.java), com a [fixture sintética do MVP](../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json) e os [exemplos do MVP](../fhirsus/src/test/resources/fixtures/exemplos-mapeamento-mvp.json). `ConfigVersaoRepository`, `AuditoriaMapeamentoRepository`, `AuditoriaService` e `LabLegacyClient` são *spies* do Spring. Cada chamada ao endpoint termina com `verifyNoInteractions` nesses quatro beans, o que prova zero leituras, zero gravações, zero registros de auditoria e zero chamadas ao laboratório.
+
+| Cenário | Resultado |
+|---|---|
+| Oito recursos do MVP, cenário principal e variantes, nos dois sentidos (30 casos) | `200`. O `resultado` HTTP é igual à chamada direta `MotorConversao.converter` com a mesma entrada e a mesma configuração. Os casos executam a expressão JSONata de `ServiceRequest.numeroPedido` e `Practitioner.identificador`, as transformações `formatar_data`, `apenas_numeros` e `para_decimal` e a obrigatoriedade condicional de `Observation` |
+| Obrigatoriedade condicional não acionada: `Observation` preliminar ou `PARCIAL` sem resultado, nos dois sentidos | `200`, igual ao motor e sem o campo opcional |
+| Obrigatoriedade condicional acionada: `final` sem `valueQuantity` ou `LIBERADO` sem `resultado` | `422 FALHA_CONVERSAO`, `CAMPO_OBRIGATORIO` em `resultado` e em `valueQuantity.value` |
+| `$assert` JSONata com dois identificadores do pedido | `422 FALHA_CONVERSAO`, `VALOR_INVALIDO` em `numeroPedido` |
+| Código sem equivalência em `PractitionerRole` | `422 FALHA_CONVERSAO`, `CODIGO_SEM_EQUIVALENCIA` em `$.code[0].coding[0].code` |
+| Rascunho com transformação inexistente e JSONata malformado na regra e na condição | `422 CONFIG_INVALIDA` com os três caminhos das regras |
+| Rascunho com campo desconhecido | `400 CONFIG_SINTAXE` |
+| Sentido desconhecido | `400 REQUISICAO_INVALIDA` em `sentido` |
+| Banco sem configuração ativa | `200` com a saída do motor. `GET /api/config/ativa` continua `404 SEM_CONFIG_ATIVA` e versões e auditoria continuam vazias |
+| Rascunho diferente da versão ativa | Com a fixture do MVP ativa como versão 1, o rascunho altera a constante `ServiceRequest.origem` e torna `DiagnosticReport.conclusion` uma expressão JSONata. A ida retorna `origem = RASCUNHO_EDITOR_P4` e a volta retorna a conclusão com o sufixo `[rascunho]`. As duas saídas diferem da versão ativa e são iguais ao motor com o rascunho. `GET /api/config/ativa`, `/api/config/versoes` e `/api/auditoria` retornam o mesmo conteúdo antes e depois das chamadas |
+
+Também foram adicionados ao [ConfigParserTest](../fhirsus/src/test/java/br/ufs/fhirsus/config/ConfigParserTest.java) o mapeamento dos dois sentidos, a preservação de decimais e a rejeição de requisição incompleta. O [ConfigControllerTest](../fhirsus/src/test/java/br/ufs/fhirsus/config/ConfigControllerTest.java) passou a cobrir o corpo ausente em `/api/config/testar`.
+
+- Em 02/12/2026, `mvn -o -B -pl fhirsus verify` executou **329 testes** com zero falhas, erros ou testes ignorados. Ambiente: Java 24.0.1, Maven 3.9.11 e H2 em memória, com alvo de compilação Java 17.
+- `TestarConversaoControllerTest` executou 36 testes. `ConfigParserTest` executou 8.
+- O ensaio do endpoint em PostgreSQL 18 não foi executado nesta entrega. Como a chamada não acessa o banco, a ausência de interação foi verificada pelos *spies*.
+
+### Pendências registradas para a FE-01 (Arthur)
+
+O endpoint segue o contrato atual de `httpMappingApi.ts`, e o editor já consegue chamá-lo sem alterações. Os ajustes de interface abaixo ficam com a FE-01:
+
+1. Marcar como `MOTOR` o resultado `200` de `/api/config/testar` e manter `PREVIA_LOCAL` somente no fallback por `404` e no modo mock. Essa marcação já está em `origin/feature/frontend-testar-previa`.
+2. Diferenciar no resumo do card os erros `CONFIG_INVALIDA`/`CONFIG_SINTAXE` (rascunho rejeitado) dos erros `FALHA_CONVERSAO` (falha no exemplo). Hoje os dois aparecem como "Falha ao executar teste de conversão no motor".
+3. Mapear o `caminho` de `FALHA_CONVERSAO` para a regra do recurso e do sentido testados. O campo traz o destino (`resultado`) ou a origem (`$.code[0].coding[0].code`) da regra. `interpretarLocalErro` só reconhece caminhos `mapeamentos[i]...`.
+4. Conferir pela interface uma saída igual à da conversão de referência e mostrar que a versão ativa permanece igual, conforme o aceite da FE-01.
+
+O endpoint ainda não consta em `static/openapi.yaml`. A atualização acompanha o alinhamento da API-01.

@@ -1,6 +1,7 @@
 package br.ufs.fhirsus.config.service;
 
 import br.ufs.fhirsus.map.MapeamentoConfig;
+import br.ufs.fhirsus.map.MotorConversao;
 import br.ufs.fhirsus.config.domain.*;
 import br.ufs.fhirsus.config.entity.ConfigVersaoEntity;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
@@ -12,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.node.ObjectNode;
 
 @RequiredArgsConstructor
 @Service
@@ -19,11 +21,25 @@ public class ConfigService {
 
     private final ConfigParser parser = new ConfigParser();
     private final ConfigValidator validator = new ConfigValidator();
+    private final MotorConversao motor = new MotorConversao();
     private final ConfigVersaoRepository repository;
     private final AuditoriaService auditoria;
 
     public MapeamentoConfig validar(String conteudo) {
-        MapeamentoConfig config = parser.parse(conteudo);
+        return validarModelo(parser.parse(conteudo));
+    }
+
+    public ObjectNode testar(String conteudo) {
+        RequisicaoTesteConversao requisicao = parser.parseTeste(conteudo);
+        validarModelo(requisicao.config());
+        return motor.converter(
+                requisicao.exemploJson(),
+                requisicao.recurso(),
+                requisicao.sentido(),
+                requisicao.config());
+    }
+
+    private MapeamentoConfig validarModelo(MapeamentoConfig config) {
         List<ErroValidacao> erros = validator.validar(config);
         if (!erros.isEmpty()) {
             throw new ConfigInvalidaException(erros);
