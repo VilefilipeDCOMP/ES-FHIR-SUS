@@ -257,7 +257,7 @@ class GatewayScenariosTestSuiteTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"))
                 .andExpect(jsonPath("$.gateway").value("FHIR-SUS+"))
-                .andExpect(jsonPath("$.versao").value("1.0.0-P3"));
+                .andExpect(jsonPath("$.versao").value("1.0.0"));
     }
 
     @Test

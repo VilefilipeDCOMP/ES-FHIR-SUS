@@ -1,5 +1,7 @@
 package br.ufs.fhirsus.config.domain;
 
+import br.ufs.fhirsus.map.AvaliadorJsonata;
+import br.ufs.fhirsus.map.CatalogoTransformacoes;
 import br.ufs.fhirsus.map.DominioValores;
 import br.ufs.fhirsus.map.Mapeamento;
 import br.ufs.fhirsus.map.MapeamentoConfig;
@@ -108,6 +110,9 @@ public class ConfigValidator {
         if (tipo != null) {
             validarParametro(tipo, r.getParametroConversao(), rp, dominios, erros);
         }
+        if (r.getCondicaoObrigatoriedade() != null) {
+            validarJsonata(r.getCondicaoObrigatoriedade(), rp + ".condicaoObrigatoriedade", erros);
+        }
     }
 
     private void validarParametro(TipoConversao tipo, String parametro, String rp, Set<String> dominios,
@@ -131,8 +136,28 @@ public class ConfigValidator {
                     erros.add(new ErroValidacao(campo, "obrigatório em CONSTANTE"));
                 }
             }
-            case TRANSFORMACAO, EXPRESSAO -> erros.add(new ErroValidacao(rp + ".tipoConversao",
-                    "fora do recorte do P3: use DIRETA, DOMINIO ou CONSTANTE"));
+            case TRANSFORMACAO -> {
+                if (vazio(parametro)) {
+                    erros.add(new ErroValidacao(campo, "obrigatório em TRANSFORMACAO"));
+                } else if (!CatalogoTransformacoes.aceita(parametro)) {
+                    erros.add(new ErroValidacao(campo, "transformação inválida ou não suportada: " + parametro));
+                }
+            }
+            case EXPRESSAO -> {
+                if (vazio(parametro)) {
+                    erros.add(new ErroValidacao(campo, "obrigatório em EXPRESSAO (expressão JSONata)"));
+                } else {
+                    validarJsonata(parametro, campo, erros);
+                }
+            }
+        }
+    }
+
+    private void validarJsonata(String expressao, String campo, List<ErroValidacao> erros) {
+        try {
+            AvaliadorJsonata.validar(expressao);
+        } catch (IllegalArgumentException e) {
+            erros.add(new ErroValidacao(campo, e.getMessage()));
         }
     }
 

@@ -28,8 +28,8 @@ class HealthControllerTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.status").value("UP"))
                 .andExpect(jsonPath("$.gateway").value("FHIR-SUS+"))
-                .andExpect(jsonPath("$.versao").value("1.0.0-P3"))
-                .andExpect(jsonPath("$.detalhes.recorte").value("P3-Demonstracao"))
+                .andExpect(jsonPath("$.versao").value("1.0.0"))
+                .andExpect(jsonPath("$.detalhes.recorte").value("Gateway-Clinico"))
                 .andExpect(jsonPath("$.detalhes.padrao").value("HL7 FHIR R4"));
     }
 }

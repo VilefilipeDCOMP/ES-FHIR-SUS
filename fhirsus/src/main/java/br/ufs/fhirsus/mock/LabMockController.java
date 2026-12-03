@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Mock do Sistema Legado de Laboratório para o recorte P3.
+ * Mock do Sistema Legado de Laboratório.
  * Permite simulação de respostas normais, falhas remotas e atrasos para validação de timeout.
  */
 @RestController
@@ -80,7 +80,7 @@ public class LabMockController {
         item.put("resultado", 99.0);
         item.put("status_analise", "FINAL");
         item.put("situacao", "LIBERADO");
-        item.put("observacao_tecnica", "Resultado dentro da faixa de referência sintética do P3");
+        item.put("observacao_tecnica", "Resultado dentro da faixa de referência sintética");
 
         return ResponseEntity.ok(resposta);
     }

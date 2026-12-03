@@ -2,9 +2,11 @@ package br.ufs.fhirsus.service;
 
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.ConversionEngine;
+import br.ufs.fhirsus.exception.InvalidClinicalOutputException;
 import br.ufs.fhirsus.map.SentidoConversao;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
 import br.ufs.fhirsus.validator.ServiceRequestValidator;
+import ca.uhn.fhir.validation.ResultSeverityEnum;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -71,8 +73,6 @@ public class ClinicalOrchestratorService {
         // Filtro 1: Validação estrutural e semântica
         ServiceRequestValidator.ValidClinicalInput input = validator.validar(payload);
         log.info("[FILTRO 1 - VALIDACAO FHIR]: Entrada validada com sucesso!");
-        log.info("  -> Pedido: {} | Exame: {}",
-                input.numeroPedido(), input.codigoExame());
 
         // Filtro 2: Conversão FHIR -> Legado
         ObjectNode pedidoLegado = conversionEngine.converter(
@@ -80,16 +80,12 @@ public class ClinicalOrchestratorService {
                 "ServiceRequest",
                 SentidoConversao.TO_LEGADO
         );
-        log.info("[FILTRO 2 - CONVERSAO FHIR -> LEGADO (CT-02)]: Payload gerado:");
-        log.info("  -> {}", pedidoLegado);
+        log.info("[FILTRO 2 - CONVERSAO FHIR -> LEGADO (CT-02)]: Conversao concluida");
 
         // Filtro 3: Envio HTTP ao laboratório com timeout configurável
         log.info("[FILTRO 3 - DESPACHO HTTP AO LABORATORIO (CT-01 / RF016)]: Enviando via POST...");
         JsonNode respostaLab = labClient.enviarPedidoLegado(pedidoLegado, simularFalhaRemota, delaySimuladoMs);
-        log.info("[FILTRO 3 - RESPOSTA RECEBIDA DO LAB]:");
-        log.info("  -> Status: {} | Protocolo: {}",
-                respostaLab.path("status_execucao").asText(),
-                respostaLab.path("numero_protocolo_lab").asText());
+        log.info("[FILTRO 3 - RESPOSTA RECEBIDA DO LAB]");
 
         // Validação do envelope da resposta laboratorial
         JsonNode laudoItens = respostaLab.path("laudo_itens");
@@ -107,18 +103,24 @@ public class ClinicalOrchestratorService {
         ObjectNode bundleFinal = montarBundleLaudoFinal(input, respostaLab);
 
         log.info("[FILTRO 5 - MONTAGEM E CORRELACAO DO BUNDLE FHIR R4 (UC-01)]:");
-        log.info("  -> Bundle ID: {} | Tipo: {} | Total Entradas: {}",
-                bundleFinal.path("id").asText(),
-                bundleFinal.path("type").asText(),
+        log.info("  -> Total de entradas: {}",
                 bundleFinal.path("entry").size());
 
         if (validadorFhir != null) {
             var validacaoSaida = validadorFhir.validar(bundleFinal.toString(), "Bundle");
-            if (validacaoSaida.isSuccessful()) {
-                log.info("[FILTRO 5 - CERTIFICACAO FHIR]: Bundle R4 collection certificado com sucesso pelo HAPI FHIR Validator!");
-            } else {
-                log.warn("[FILTRO 5 - ALERTA FHIR]: Bundle gerado possui observacoes no validador R4: {}", validacaoSaida.getMessages());
+            if (!validacaoSaida.isSuccessful()) {
+                var erro = validacaoSaida.getMessages().stream()
+                        .filter(m -> m.getSeverity() == ResultSeverityEnum.ERROR || m.getSeverity() == ResultSeverityEnum.FATAL)
+                        .findFirst()
+                        .orElse(null);
+                log.warn("[FILTRO 5 - CERTIFICACAO FHIR]: Bundle de laudo rejeitado pelo validador R4");
+                if (erro == null) {
+                    throw new InvalidClinicalOutputException("Bundle de laudo rejeitado pelo validador FHIR R4", "Bundle");
+                }
+                throw new InvalidClinicalOutputException(
+                        "Bundle de laudo inválido: " + erro.getMessage(), erro.getLocationString());
             }
+            log.info("[FILTRO 5 - CERTIFICACAO FHIR]: Bundle R4 collection certificado com sucesso pelo HAPI FHIR Validator!");
         }
         log.info("================================================================================");
         log.info(">>> [PIPELINE CONCLUIDO COM SUCESSO - DEVOLVENDO HTTP 200 A CLINICA]");

@@ -1,0 +1,62 @@
+import type { RecursoFhir, SentidoTipo } from './domain';
+
+export type TipoDadoCampo = 'string' | 'number' | 'boolean' | 'object' | 'array' | 'null';
+
+export type ContextoTesteKey = `${RecursoFhir}:${SentidoTipo}`;
+
+export interface CampoLegado {
+  /** caminho em dot notation (ex.: numeroPedido, codigoExame, situacao, resultado) */
+  caminho: string;
+  /** caminho JSONPath correspondente para leitura na origem (ex.: $.numeroPedido) */
+  caminhoJsonPath?: string;
+  valorExemplo: string;
+  tipo?: TipoDadoCampo;
+  manual?: boolean;
+}
+
+export interface CampoFhirSpec {
+  /** caminho relativo ao recurso em Dot Notation com índices (ex.: identifier[0].value, code.coding[0].code) */
+  caminho: string;
+  descricao: string;
+  tipo: string;
+}
+
+export interface LinhaTerminologiaUI {
+  id: string;
+  valorLegado: string;
+  codigoFhir: string;
+  /** auxílio visual apenas na UI; não serializado em DominioValores.equivalencia */
+  rotulo: string;
+}
+
+/** localização estruturada para permitir navegação direta ao erro em outra aba/recurso */
+export interface AlvoNavegacaoErro {
+  recurso?: RecursoFhir;
+  sentido?: SentidoTipo;
+  indiceRegra?: number;
+  caminhoDestino?: string;
+  nomeDominio?: string;
+}
+
+/** RF013: cada erro informa explicitamente local e motivo */
+export interface ErroValidacao {
+  local: string;
+  motivo: string;
+  severidade: 'ERRO' | 'AVISO';
+  campoDestino?: string;
+  alvo?: AlvoNavegacaoErro;
+}
+
+export type EstadoConexaoApi = 'SINCRONIZADO' | 'SEM_CONFIG_ATIVA' | 'ERRO_CONSULTA';
+
+export interface ResultadoOperacao {
+  acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR';
+  sucesso: boolean;
+  timestamp: string;
+  mensagemResumo: string;
+  erros: ErroValidacao[];
+  avisos: ErroValidacao[];
+  payloadSaida?: Record<string, unknown>;
+}
+
+export type ResultadoAcaoLocal = { ok: true } | { ok: false; erro: string };
