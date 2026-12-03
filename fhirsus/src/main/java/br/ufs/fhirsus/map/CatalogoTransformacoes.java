@@ -3,6 +3,8 @@ package br.ufs.fhirsus.map;
 import java.math.BigDecimal;
 import java.time.DateTimeException;
 import java.time.format.DateTimeParseException;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
@@ -15,9 +17,17 @@ public final class CatalogoTransformacoes {
 
     private static final Pattern DECIMAL = Pattern.compile("[+-]?[0-9]+(?:[.,][0-9]+)?");
     private static final Pattern SEM_DIGITOS = Pattern.compile("[^0-9]");
+    private static final int LIMITE_CACHE_FORMATADORES = 128;
     private static final Map<String, UnaryOperator<JsonNode>> FUNCOES = Map.of(
             "apenas_numeros", valor -> StringNode.valueOf(SEM_DIGITOS.matcher(texto(valor)).replaceAll("")),
             "para_decimal", CatalogoTransformacoes::paraDecimal);
+    private static final Map<String, UnaryOperator<JsonNode>> CACHE_FORMATADORES = Collections.synchronizedMap(
+            new LinkedHashMap<>(LIMITE_CACHE_FORMATADORES, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, UnaryOperator<JsonNode>> eldest) {
+                    return size() > LIMITE_CACHE_FORMATADORES;
+                }
+            });
 
     private CatalogoTransformacoes() {}
 
@@ -39,8 +49,14 @@ public final class CatalogoTransformacoes {
             return funcao;
         }
 
-        var formatador = FormatacaoTemporal.compilar(parametro.strip());
-        return valor -> {
+        String nome = parametro.strip();
+        var emCache = CACHE_FORMATADORES.get(nome);
+        if (emCache != null) {
+            return emCache;
+        }
+
+        var formatador = FormatacaoTemporal.compilar(nome);
+        UnaryOperator<JsonNode> transformacao = valor -> {
             try {
                 return StringNode.valueOf(formatador.apply(texto(valor)));
             } catch (DateTimeParseException e) {
@@ -49,6 +65,8 @@ public final class CatalogoTransformacoes {
                 throw new IllegalArgumentException(e.getMessage(), e);
             }
         };
+        var existente = CACHE_FORMATADORES.putIfAbsent(nome, transformacao);
+        return existente != null ? existente : transformacao;
     }
 
     private static String texto(JsonNode valor) {

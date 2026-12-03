@@ -4,8 +4,14 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -428,6 +434,88 @@ class RegrasAvancadasTest {
         assertNull(anterior.getCondicaoObrigatoriedade());
         assertEquals(esperado, resultado);
         assertEquals(CAMPO_OBRIGATORIO, falha.getCodigo());
+    }
+
+    @Test
+    void reutilizaInstanciasCompiladasDeJsonataEFormatadorTemporal() {
+        var expr1 = AvaliadorJsonata.compilar("($exists($valor) and $valor != null) ? $string($valor) : null");
+        var expr2 = AvaliadorJsonata.compilar("($exists($valor) and $valor != null) ? $string($valor) : null");
+        assertSame(expr1, expr2);
+
+        var fmt1 = CatalogoTransformacoes.resolver("formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza)");
+        var fmt2 = CatalogoTransformacoes.resolver(" formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza) ");
+        assertSame(fmt1, fmt2);
+    }
+
+    @Test
+    void executaRegrasAvancadasEmParaleloComIsolamentoDeEstado() throws Exception {
+        // Arrange
+        var dominio = new DominioValores("status_resultado", Map.of("LIBERADO", "final", "PARCIAL", "preliminary"));
+        var configuracao = new MapeamentoConfig(
+                List.of(new Mapeamento("Observation", List.of(), List.of(
+                        new RegraCampo("$.situacao", "status", DOMINIO, "status_resultado", true),
+                        new RegraCampo("$.coleta", "effectiveDateTime", TRANSFORMACAO,
+                                "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)",
+                                true),
+                        new RegraCampo("$.resultado", "valueQuantity.value", TRANSFORMACAO, "para_decimal",
+                                true, "situacao = 'LIBERADO'"),
+                        new RegraCampo("$.codigo", "identifier[0].value", EXPRESSAO,
+                                "$replace($valor, /[^0-9]/, '') & '-' & $raiz.lote", true),
+                        new RegraCampo("$", "recursao", EXPRESSAO,
+                                "($f := function($n){$n > 0 ? 1 + $f($n - 1) : 0}; $f(passos))", true)
+                ))),
+                List.of(dominio));
+
+        int threads = 8;
+        int iteracoes = 40;
+        var barreira = new CyclicBarrier(threads);
+        var executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Callable<Void>> tarefas = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                final int tid = t;
+                tarefas.add(() -> {
+                    barreira.await(10, TimeUnit.SECONDS);
+                    for (int i = 0; i < iteracoes; i++) {
+                        boolean liberado = (tid + i) % 2 == 0;
+                        int passos = (tid + i) % 6 + 1;
+                        int hora = 10 + (i % 10);
+                        int minuto = 10 + (tid % 10);
+                        String coleta = String.format("20260115 %02d%02d00", hora, minuto);
+                        String coletaUtcEsperada = String.format("2026-01-15T%02d:%02d:00Z", hora + 3, minuto);
+
+                        var entrada = JSON.createObjectNode()
+                                .put("situacao", liberado ? "LIBERADO" : "PARCIAL")
+                                .put("coleta", coleta)
+                                .put("codigo", "LAB-" + tid + "-" + i)
+                                .put("lote", "L" + tid)
+                                .put("passos", passos);
+                        if (liberado) {
+                            entrada.put("resultado", tid + "," + (i % 9 + 1));
+                        }
+
+                        var saida = motor.converter(entrada, "Observation", TO_FHIR, configuracao);
+
+                        assertEquals(liberado ? "final" : "preliminary", saida.path("status").asText());
+                        assertEquals(coletaUtcEsperada, saida.path("effectiveDateTime").asText());
+                        assertEquals(tid + "" + i + "-L" + tid, saida.at("/identifier/0/value").asText());
+                        assertEquals(passos, saida.path("recursao").asInt());
+                        if (liberado) {
+                            assertEquals(new BigDecimal(tid + "." + (i % 9 + 1)),
+                                    saida.at("/valueQuantity/value").decimalValue());
+                        } else {
+                            assertFalse(saida.has("valueQuantity"));
+                        }
+                    }
+                    return null;
+                });
+            }
+            for (var futuro : executor.invokeAll(tarefas, 30, TimeUnit.SECONDS)) {
+                futuro.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private MapeamentoConfig config(RegraCampo regra) {

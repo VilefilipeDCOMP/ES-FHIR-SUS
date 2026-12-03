@@ -7,23 +7,38 @@ import br.ufs.fhirsus.config.entity.ConfigVersaoEntity;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.node.ObjectNode;
 
-@RequiredArgsConstructor
 @Service
 public class ConfigService {
 
-    private final ConfigParser parser = new ConfigParser();
+    private final ConfigParser parser;
     private final ConfigValidator validator = new ConfigValidator();
     private final MotorConversao motor = new MotorConversao();
     private final ConfigVersaoRepository repository;
     private final AuditoriaService auditoria;
+    private final AtomicReference<ModeloAtivoEmCache> cacheAtivo = new AtomicReference<>();
+
+    @Autowired
+    public ConfigService(ConfigVersaoRepository repository, AuditoriaService auditoria) {
+        this(new ConfigParser(), repository, auditoria);
+    }
+
+    public ConfigService(ConfigParser parser, ConfigVersaoRepository repository, AuditoriaService auditoria) {
+        this.parser = parser;
+        this.repository = repository;
+        this.auditoria = auditoria;
+    }
+
+    private record ModeloAtivoEmCache(Long id, Integer versao, MapeamentoConfig modelo) {}
 
     public MapeamentoConfig validar(String conteudo) {
         return validarModelo(parser.parse(conteudo));
@@ -77,8 +92,30 @@ public class ConfigService {
         return repository.findAllByOrderByVersaoDesc();
     }
 
-    // A consulta única dispensa uma transação cujo rollback poderia mascarar a perda de conexão.
+    // Consultas sem transação evitam mascarar falhas de conexão durante o rollback.
     public Optional<MapeamentoConfig> ativaComoModelo() {
-        return repository.findByAtivaTrue().map(v -> parser.parse(v.getConteudo()));
+        Optional<ConfigVersaoRepository.VersaoAtiva> versaoAtiva = repository.findVersaoAtiva();
+        if (versaoAtiva.isEmpty()) {
+            cacheAtivo.set(null);
+            return Optional.empty();
+        }
+
+        ConfigVersaoRepository.VersaoAtiva ativa = versaoAtiva.get();
+        ModeloAtivoEmCache atual = cacheAtivo.get();
+        if (atual != null
+                && Objects.equals(atual.id(), ativa.id())
+                && Objects.equals(atual.versao(), ativa.versao())) {
+            return Optional.of(atual.modelo());
+        }
+
+        return repository.findByAtivaTrue().map(entidade -> {
+            MapeamentoConfig modelo = parser.parse(entidade.getConteudo());
+            if (entidade.getId() != null && entidade.getVersao() != null) {
+                var novo = new ModeloAtivoEmCache(entidade.getId(), entidade.getVersao(), modelo);
+                cacheAtivo.accumulateAndGet(novo, (anterior, candidato) ->
+                        anterior != null && anterior.id() > candidato.id() ? anterior : candidato);
+            }
+            return modelo;
+        });
     }
 }
