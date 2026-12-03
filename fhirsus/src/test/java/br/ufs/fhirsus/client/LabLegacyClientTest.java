@@ -131,4 +131,89 @@ class LabLegacyClientTest {
 
         assertThrows(LabUnavailableException.class, () -> client.enviarPedidoLegado(pedido));
     }
+
+    @Test
+    @DisplayName("Issue #64: Deve normalizar barras finais da baseUrl ao montar /pedidos")
+    void deveNormalizarBarraFinalNaBaseUrl() {
+        server.createContext("/mock/lab/pedidos", exchange -> {
+            assertEquals("/mock/lab/pedidos", exchange.getRequestURI().getPath());
+            String resposta = "{\"status_execucao\":\"CONCLUIDO\",\"codigo_pedido\":\"PED-001\",\"laudo_itens\":[]}";
+            byte[] bytes = resposta.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+
+        LabClientProperties props = new LabClientProperties("http://localhost:" + port + "/mock/lab///", 3000);
+        LabLegacyClient client = new LabLegacyClient(props);
+
+        ObjectNode pedido = mapper.createObjectNode();
+        pedido.put("codigo_pedido", "PED-001");
+
+        JsonNode resposta = client.enviarPedidoLegado(pedido);
+        assertEquals("CONCLUIDO", resposta.path("status_execucao").asText());
+    }
+
+    @Test
+    @DisplayName("Issue #64: Deve lançar LabUnavailableException quando HTTP 200 retornar payload não-JSON")
+    void deveLancarLabUnavailableExceptionQuandoResposta200NaoForJson() {
+        server.createContext("/pedidos", exchange -> {
+            byte[] bytes = "<html><body>Proxy Error</body></html>".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/html");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+
+        LabClientProperties props = new LabClientProperties("http://localhost:" + port, 3000);
+        LabLegacyClient client = new LabLegacyClient(props);
+
+        ObjectNode pedido = mapper.createObjectNode();
+        pedido.put("codigo_pedido", "PED-001");
+
+        assertThrows(LabUnavailableException.class, () -> client.enviarPedidoLegado(pedido));
+    }
+
+    @Test
+    @DisplayName("Issue #64: Deve lançar LabUnavailableException quando HTTP 200 retornar corpo vazio")
+    void deveLancarLabUnavailableExceptionQuandoResposta200ForVazia() {
+        server.createContext("/pedidos", exchange -> {
+            exchange.sendResponseHeaders(200, -1);
+        });
+
+        LabClientProperties props = new LabClientProperties("http://localhost:" + port, 3000);
+        LabLegacyClient client = new LabLegacyClient(props);
+
+        ObjectNode pedido = mapper.createObjectNode();
+        pedido.put("codigo_pedido", "PED-001");
+
+        assertThrows(LabUnavailableException.class, () -> client.enviarPedidoLegado(pedido));
+    }
+
+    @Test
+    @DisplayName("Issue #64: LabTimeoutException deve refletir exatamente o timeout efetivo mínimo (100 ms)")
+    void deveRefletirTimeoutEfetivoNaExcecaoQuandoTimeoutForMenorQueMinimo() {
+        server.createContext("/pedidos", exchange -> {
+            try {
+                Thread.sleep(400);
+            } catch (InterruptedException ignored) {}
+            byte[] bytes = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+
+        LabClientProperties props = new LabClientProperties("http://localhost:" + port, 50);
+        LabLegacyClient client = new LabLegacyClient(props);
+
+        ObjectNode pedido = mapper.createObjectNode();
+        pedido.put("codigo_pedido", "PED-001");
+
+        LabTimeoutException ex = assertThrows(LabTimeoutException.class, () -> client.enviarPedidoLegado(pedido));
+        assertTrue(ex.getMessage().contains("(100 ms)"), "Mensagem recebida: " + ex.getMessage());
+    }
 }
