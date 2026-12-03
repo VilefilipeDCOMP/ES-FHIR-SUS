@@ -175,7 +175,7 @@ public class ClinicalOrchestratorService {
                         ? item.get("codigoExame").asText()
                         : item.path("codigo_analise").asText(null);
                 if (cod == null || cod.isBlank()) {
-                    throw new br.ufs.fhirsus.exception.InvalidPayloadException("Item do laudo laboratorial sem código de exame ('codigoExame' ou 'codigo_analise')");
+                    throw new br.ufs.fhirsus.exception.LabUnavailableException("Item do laudo laboratorial sem código de exame ('codigoExame' ou 'codigo_analise')");
                 }
                 itemNormalizado.put("codigoExame", cod);
 

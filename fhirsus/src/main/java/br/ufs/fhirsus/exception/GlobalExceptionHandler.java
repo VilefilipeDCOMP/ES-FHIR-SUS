@@ -6,8 +6,11 @@ import br.ufs.fhirsus.map.FalhaConversao;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * Tratamento global de exceções para a API Gateway.
@@ -107,5 +110,38 @@ public class GlobalExceptionHandler {
                 "lab.remote"
         );
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(outcome);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<OperationOutcomeDto> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex) {
+        OperationOutcomeDto outcome = OperationOutcomeDto.of(
+                "error",
+                "not-supported",
+                "Content-Type não suportado: " + ex.getContentType(),
+                "request.headers"
+        );
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE).body(outcome);
+    }
+
+    @ExceptionHandler({ServletRequestBindingException.class, MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<OperationOutcomeDto> handleRequestBinding(Exception ex) {
+        OperationOutcomeDto outcome = OperationOutcomeDto.of(
+                "error",
+                "invalid",
+                "Parâmetro ou cabeçalho de requisição inválido: " + ex.getMessage(),
+                "request"
+        );
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(outcome);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<OperationOutcomeDto> handleGenericException(Exception ex) {
+        OperationOutcomeDto outcome = OperationOutcomeDto.of(
+                "error",
+                "exception",
+                "Erro interno inesperado ao processar a requisição clínica (" + ex.getClass().getSimpleName() + ")",
+                "gateway"
+        );
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(outcome);
     }
 }
