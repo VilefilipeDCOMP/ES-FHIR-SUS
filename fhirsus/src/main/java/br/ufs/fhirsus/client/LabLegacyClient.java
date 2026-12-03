@@ -2,6 +2,7 @@ package br.ufs.fhirsus.client;
 
 import br.ufs.fhirsus.exception.LabTimeoutException;
 import br.ufs.fhirsus.exception.LabUnavailableException;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,8 @@ import java.time.Duration;
 @Component
 public class LabLegacyClient {
 
+    private static final int TIMEOUT_MINIMO_EFETIVO_MS = 100;
+
     private final LabClientProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -29,7 +32,7 @@ public class LabLegacyClient {
         this.properties = properties;
         this.objectMapper = new ObjectMapper();
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(Math.max(100, properties.getTimeoutMs())))
+                .connectTimeout(Duration.ofMillis(timeoutEfetivoMs()))
                 .build();
     }
 
@@ -38,7 +41,8 @@ public class LabLegacyClient {
     }
 
     public JsonNode enviarPedidoLegado(JsonNode pedidoLegado, boolean simularFalha, long delayMs) {
-        String url = properties.getBaseUrl() + "/pedidos";
+        URI uriPedidos = montarUriPedidos();
+        int timeoutEfetivoMs = timeoutEfetivoMs();
         String requestBody;
         try {
             requestBody = objectMapper.writeValueAsString(pedidoLegado);
@@ -47,10 +51,10 @@ public class LabLegacyClient {
         }
 
         HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
-                .uri(URI.create(url))
+                .uri(uriPedidos)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
-                .timeout(Duration.ofMillis(Math.max(100, properties.getTimeoutMs())))
+                .timeout(Duration.ofMillis(timeoutEfetivoMs))
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody));
 
         if (simularFalha) {
@@ -73,18 +77,42 @@ public class LabLegacyClient {
                 throw new LabUnavailableException("Laboratório remoto rejeitou a requisição com HTTP " + response.statusCode() + ": " + response.body());
             }
 
-            return objectMapper.readTree(response.body());
+            String corpo = response.body();
+            if (corpo == null || corpo.isBlank()) {
+                throw new LabUnavailableException("Laboratório remoto retornou resposta vazia");
+            }
 
+            return objectMapper.readTree(corpo);
+
+        } catch (JacksonException e) {
+            throw new LabUnavailableException("Laboratório remoto retornou payload inválido (não JSON)", e);
         } catch (HttpTimeoutException e) {
-            throw new LabTimeoutException("Tempo limite excedido ao aguardar resposta do laboratório (" + properties.getTimeoutMs() + " ms)", e);
+            throw new LabTimeoutException("Tempo limite excedido ao aguardar resposta do laboratório (" + timeoutEfetivoMs + " ms)", e);
         } catch (IOException e) {
             if (e.getCause() instanceof HttpTimeoutException) {
-                throw new LabTimeoutException("Tempo limite excedido ao aguardar resposta do laboratório (" + properties.getTimeoutMs() + " ms)", e);
+                throw new LabTimeoutException("Tempo limite excedido ao aguardar resposta do laboratório (" + timeoutEfetivoMs + " ms)", e);
             }
             throw new LabUnavailableException("Falha na comunicação ou laboratório indisponível: " + e.getMessage(), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new LabUnavailableException("Envio de requisição para o laboratório foi interrompido", e);
+        }
+    }
+
+    private int timeoutEfetivoMs() {
+        return Math.max(TIMEOUT_MINIMO_EFETIVO_MS, properties.getTimeoutMs());
+    }
+
+    private URI montarUriPedidos() {
+        String baseUrl = properties.getBaseUrl();
+        if (baseUrl == null || baseUrl.isBlank()) {
+            throw new LabUnavailableException("URL base do laboratório não configurada");
+        }
+        String baseNormalizada = baseUrl.trim().replaceAll("/+$", "");
+        try {
+            return URI.create(baseNormalizada + "/pedidos");
+        } catch (IllegalArgumentException e) {
+            throw new LabUnavailableException("URL base do laboratório inválida", e);
         }
     }
 }

@@ -4,6 +4,7 @@ import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabClientProperties;
 import br.ufs.fhirsus.config.service.ConfigService;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,6 +18,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -105,6 +108,39 @@ class FluxoClinicoIntegracaoTest {
                 .header("X-Simular-Falha-Lab", "true").build());
         verificarBundleFinal(enviarPedido(pedido(payload).build()));
         verificarOperationOutcome(erro, 502);
+    }
+
+    @Test
+    void deveResponder502OperationOutcomeQuandoLaboratorioRetornarPayloadNaoJson() throws Exception {
+        HttpServer labInvalido = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        labInvalido.createContext("/pedidos", exchange -> {
+            byte[] bytes = "<html>Erro inesperado</html>".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/html");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        labInvalido.start();
+
+        try {
+            laboratorio.setBaseUrl("http://127.0.0.1:" + labInvalido.getAddress().getPort() + "/");
+            HttpResponse<String> resposta = enviarPedido(pedido(carregarPedidoValido()).build());
+            verificarOperationOutcome(resposta, 502);
+            JsonNode outcome = json.readTree(resposta.body());
+            assertThat(outcome.at("/issue/0/code").asText()).isEqualTo("transient");
+        } finally {
+            labInvalido.stop(0);
+            laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        }
+    }
+
+    @Test
+    void deveRejeitarDelaySimuladoAcimaDoTetoComOperationOutcome() throws Exception {
+        HttpResponse<String> resposta = enviarPedido(pedido(carregarPedidoValido())
+                .header("X-Simular-Delay-Lab-Ms", "30001")
+                .build());
+        verificarOperationOutcome(resposta, 400);
     }
 
     private String urlLocal() {
