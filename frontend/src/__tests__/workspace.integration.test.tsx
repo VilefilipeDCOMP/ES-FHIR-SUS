@@ -2,12 +2,14 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fixtureMvp from '../../../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json?raw';
+import exemplosMvpRaw from '../../../fhirsus/src/test/resources/fixtures/exemplos-mapeamento-mvp.json?raw';
 import App from '../App';
 import {
   MAPEAMENTO_OBSERVATION_GUIA, OBSERVATION_FHIR_GUIA, OBSERVATION_LEGADO_GUIA,
 } from '../data/mappingGuideObservation';
 import { MappingCanvas } from '../components/mapping/MappingCanvas';
 import { CONFIG_INICIAL_SINTETICA } from '../data/syntheticExamples';
+import { httpMappingApi } from '../services/httpMappingApi';
 import { mappingGateway } from '../services/mappingGateway';
 import { criarMockMappingApi } from '../services/mockMappingApi';
 import type { MapeamentoConfig } from '../types/domain';
@@ -624,5 +626,166 @@ describe('Integração de Workspace (App.tsx)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
     expect(screen.getByRole('heading', { name: 'Como configurar um mapeamento' })).toBeInTheDocument();
+  });
+
+  it('exibe selo de Prévia local ou Motor real no Testar, preserva a versão ativa e trata falha de rede', async () => {
+    const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao');
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar exemplo de Observation no rascunho' }));
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+    const cardPrevia = within(await screen.findByRole('status'));
+    expect(cardPrevia.getByText('Prévia local')).toBeInTheDocument();
+    expect(cardPrevia.getByText('Ver saída convertida do teste')).toBeInTheDocument();
+    expect(salvar).not.toHaveBeenCalled();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    vi.spyOn(mappingGateway, 'testarConversao').mockResolvedValueOnce({
+      acao: 'TESTAR',
+      sucesso: true,
+      timestamp: new Date().toISOString(),
+      mensagemResumo: 'Teste de conversão concluído com sucesso pelo motor.',
+      erros: [],
+      avisos: [],
+      payloadSaida: OBSERVATION_FHIR_GUIA,
+      origem: 'MOTOR',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+    const cardMotor = within(await screen.findByRole('status'));
+    expect(await cardMotor.findByText('Motor real')).toBeInTheDocument();
+    expect(salvar).not.toHaveBeenCalled();
+
+    vi.spyOn(mappingGateway, 'testarConversao').mockRejectedValueOnce(new Error('NetworkError'));
+    fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+    const cardErro = within(await screen.findByRole('status'));
+    expect(await cardErro.findByText('Falha ao executar teste de conversão.')).toBeInTheDocument();
+    expect(cardErro.getByText('Servidor indisponível ou erro de rede.')).toBeInTheDocument();
+    expect(salvar).not.toHaveBeenCalled();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+  });
+
+  it('confere pela interface resultado igual à conversão de referência da CONV-04, abre regra em FALHA_CONVERSAO e preserva a versão ativa', async () => {
+    const exemplosMvp = JSON.parse(exemplosMvpRaw) as Record<
+      string,
+      { fhir: Record<string, unknown>; legado: Record<string, unknown> }
+    >;
+    const practitionerRef = exemplosMvp.Practitioner!;
+    const configAtivaInicial = structuredClone(CONFIG_INICIAL_SINTETICA);
+    vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockResolvedValue(configAtivaInicial);
+    const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao');
+    vi.spyOn(mappingGateway, 'testarConversao').mockImplementation((params) =>
+      httpMappingApi.testarConversao(params)
+    );
+
+    const { container } = render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    // Importa fixture MVP apenas no rascunho (mantendo CONFIG_INICIAL_SINTETICA como ativa)
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
+    const arquivoMvp = new File([fixtureMvp], 'mapeamento-mvp-sintetico.json', {
+      type: 'application/json',
+    });
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [arquivoMvp] },
+    });
+    await screen.findByText(/Configuração carregada no rascunho/);
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    // Seleciona Practitioner em Legado -> FHIR (que usa TRANSFORMACAO apenas_numeros)
+    fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {
+      target: { value: 'Practitioner' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+
+    // Carrega o payload sintético de referência pelo modal Carregar JSON
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar JSON' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Colar JSON' }));
+    fireEvent.change(screen.getByLabelText('Conteúdo JSON'), {
+      target: { value: JSON.stringify(practitionerRef.legado) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Validar JSON' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Avançar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar campos legados' }));
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valido: true,
+          erros: [],
+          resultado: practitionerRef.fhir,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+    const cardSucesso = within(await screen.findByRole('status'));
+    expect(await cardSucesso.findByText('Motor real')).toBeInTheDocument();
+    const resumoSaida = cardSucesso.getByText('Ver saída convertida do teste');
+    expect(JSON.parse(resumoSaida.parentElement!.querySelector('pre')!.textContent!)).toEqual(
+      practitionerRef.fhir
+    );
+
+    const corpoEnviado = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(corpoEnviado).toMatchObject({
+      recurso: 'Practitioner',
+      sentido: 'LEGADO_PARA_FHIR',
+      exemploJson: practitionerRef.legado,
+    });
+    expect(salvar).not.toHaveBeenCalled();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    // Falha de conversão mapeia o caminho para a regra e permite abri-la no RuleDrawer
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          erro: 'FALHA_CONVERSAO',
+          codigo: 'VALOR_INVALIDO',
+          caminho: '$.profissional.identificador',
+          mensagem: 'Nenhum dígito numérico encontrado.',
+          detalhes: [
+            {
+              caminho: '$.profissional.identificador',
+              codigo: 'VALOR_INVALIDO',
+              mensagem: 'VALOR_INVALIDO: Nenhum dígito numérico encontrado.',
+            },
+          ],
+        }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Testar' }));
+    const cardFalha = within(await screen.findByRole('status'));
+    expect(
+      await cardFalha.findByText('A conversão do exemplo retornou falhas no motor.')
+    ).toBeInTheDocument();
+    fireEvent.click(cardFalha.getByRole('button', { name: 'Abrir regra' }));
+    expect(
+      within(screen.getByRole('complementary', { name: 'Regra avançada' })).getByText(
+        /apenas_numeros/
+      )
+    ).toBeInTheDocument();
+    expect(salvar).not.toHaveBeenCalled();
+
+    // Descarta o rascunho e comprova que a versão ativa inicial foi preservada
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(
+      CONFIG_INICIAL_SINTETICA
+    );
   });
 });

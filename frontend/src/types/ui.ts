@@ -49,6 +49,8 @@ export interface ErroValidacao {
 
 export type EstadoConexaoApi = 'SINCRONIZADO' | 'SEM_CONFIG_ATIVA' | 'ERRO_CONSULTA';
 
+export type OrigemResultado = 'MOTOR' | 'PREVIA_LOCAL';
+
 export interface ResultadoOperacao {
   acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR';
   sucesso: boolean;
@@ -57,6 +59,7 @@ export interface ResultadoOperacao {
   erros: ErroValidacao[];
   avisos: ErroValidacao[];
   payloadSaida?: Record<string, unknown>;
+  origem?: OrigemResultado;
 }
 
 export type ResultadoAcaoLocal = { ok: true } | { ok: false; erro: string };
