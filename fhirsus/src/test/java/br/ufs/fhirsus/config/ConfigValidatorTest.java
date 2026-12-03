@@ -73,7 +73,9 @@ class ConfigValidatorTest {
     @ParameterizedTest
     @ValueSource(strings = {
         "apenas_numeros",
+        " apenas_numeros ",
         "para_decimal",
+        " para_decimal ",
         "formatar_data(uuuu-MM-dd, dd/MM/uuuu)",
         "formatar_data(FHIR_DATE_TIME, uuuuMMdd HHmmss, zonaDestino=America/Fortaleza)",
         "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)"

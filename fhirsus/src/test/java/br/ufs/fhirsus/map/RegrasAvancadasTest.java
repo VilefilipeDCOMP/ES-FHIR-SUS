@@ -27,6 +27,7 @@ class RegrasAvancadasTest {
     @ParameterizedTest
     @CsvSource({
             "apenas_numeros, 00-12, 0012",
+            "' apenas_numeros ', 00-12, 0012",
             "'formatar_data(dd/MM/uuuu, uuuu-MM-dd)', 29/02/2024, 2024-02-29",
             "'formatar_data(uuuu-MM-dd, dd/MM/uuuu)', 2024-02-29, 29/02/2024",
             "'formatar_data(dd/MM/uuuu HH:mm:ssXXX, FHIR_DATE_TIME)', 29/02/2024 09:30:00-03:00, 2024-02-29T09:30:00-03:00",
@@ -69,7 +70,7 @@ class RegrasAvancadasTest {
     @ValueSource(strings = {"42.125", "42,125"})
     void gravaDecimalComoNumeroJson(String texto) {
         // Arrange
-        var regra = new RegraCampo("$.origem", "saida", TRANSFORMACAO, "para_decimal", true);
+        var regra = new RegraCampo("$.origem", "saida", TRANSFORMACAO, " para_decimal ", true);
         var configuracao = config(regra);
         var entrada = JSON.createObjectNode().put("origem", texto);
         var esperado = new BigDecimal("42.125");

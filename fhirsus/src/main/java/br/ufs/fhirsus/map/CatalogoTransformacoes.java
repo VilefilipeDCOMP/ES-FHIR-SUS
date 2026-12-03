@@ -34,7 +34,7 @@ public final class CatalogoTransformacoes {
         if (parametro == null) {
             throw new IllegalArgumentException("Informe a transformação em parametroConversao.");
         }
-        var funcao = FUNCOES.get(parametro);
+        var funcao = FUNCOES.get(parametro.strip());
         if (funcao != null) {
             return funcao;
         }
