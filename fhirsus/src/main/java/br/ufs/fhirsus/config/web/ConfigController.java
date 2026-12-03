@@ -35,6 +35,15 @@ public class ConfigController {
         return Map.of("valida", true);
     }
 
+    @PostMapping(value = "/config/testar", consumes = "*/*")
+    public Map<String, Object> testar(@RequestBody String corpo) {
+        Map<String, Object> resposta = new LinkedHashMap<>();
+        resposta.put("valido", true);
+        resposta.put("erros", List.of());
+        resposta.put("resultado", service.testar(corpo));
+        return resposta;
+    }
+
     @GetMapping("/config/ativa")
     public ResponseEntity<?> ativa() {
         return service.ativa()

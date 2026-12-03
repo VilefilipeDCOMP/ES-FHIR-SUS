@@ -101,7 +101,7 @@ class ConfigControllerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/config", "/api/config/validar"})
+    @ValueSource(strings = {"/api/config", "/api/config/validar", "/api/config/testar"})
     void corpoAusenteRetorna400(String rota) throws Exception {
         mvc.perform(post(rota).contentType("application/json"))
                 .andExpect(status().isBadRequest())

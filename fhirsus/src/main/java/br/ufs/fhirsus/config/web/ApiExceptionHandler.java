@@ -2,6 +2,9 @@ package br.ufs.fhirsus.config.web;
 
 import br.ufs.fhirsus.config.domain.ConfigInvalidaException;
 import br.ufs.fhirsus.config.domain.ConfigSintaxeException;
+import br.ufs.fhirsus.config.domain.RequisicaoTesteInvalidaException;
+import br.ufs.fhirsus.map.FalhaConversao;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
@@ -35,12 +38,40 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 .body(Map.of("erro", "CONFIG_SINTAXE", "mensagem", e.getMessage()));
     }
 
+    @ExceptionHandler(RequisicaoTesteInvalidaException.class)
+    public ResponseEntity<Map<String, Object>> requisicaoInvalida(RequisicaoTesteInvalidaException e) {
+        List<Map<String, String>> detalhes = e.getErros().stream()
+                .map(x -> Map.of("caminho", x.caminho(), "mensagem", x.mensagem())).toList();
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(Map.of("erro", "REQUISICAO_INVALIDA", "mensagem", e.getMessage(), "detalhes", detalhes));
+    }
+
     @ExceptionHandler(ConfigInvalidaException.class)
     public ResponseEntity<Map<String, Object>> invalida(ConfigInvalidaException e) {
         List<Map<String, String>> detalhes = e.getErros().stream()
                 .map(x -> Map.of("caminho", x.caminho(), "mensagem", x.mensagem())).toList();
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
                 .body(Map.of("erro", "CONFIG_INVALIDA", "mensagem", e.getMessage(), "detalhes", detalhes));
+    }
+
+    @ExceptionHandler(FalhaConversao.class)
+    public ResponseEntity<Map<String, Object>> falhaConversao(FalhaConversao e) {
+        String caminho = e.getCaminho() != null && !e.getCaminho().isBlank()
+                ? e.getCaminho()
+                : e.getCodigo().name();
+        String mensagemDetalhe = e.getCodigo().name() + ": " + e.getMessage();
+        Map<String, Object> corpo = new LinkedHashMap<>();
+        corpo.put("erro", "FALHA_CONVERSAO");
+        corpo.put("codigo", e.getCodigo().name());
+        if (e.getCaminho() != null && !e.getCaminho().isBlank()) {
+            corpo.put("caminho", e.getCaminho());
+        }
+        corpo.put("mensagem", e.getMessage());
+        corpo.put("detalhes", List.of(Map.of(
+                "caminho", caminho,
+                "codigo", e.getCodigo().name(),
+                "mensagem", mensagemDetalhe)));
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(corpo);
     }
 
     @ExceptionHandler(Exception.class)

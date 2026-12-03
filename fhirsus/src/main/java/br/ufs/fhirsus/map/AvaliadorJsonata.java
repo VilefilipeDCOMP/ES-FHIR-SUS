@@ -1,5 +1,7 @@
 package br.ufs.fhirsus.map;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -15,6 +17,14 @@ public final class AvaliadorJsonata {
     private static final long TEMPO_MS = 250;
     private static final int PROFUNDIDADE = 64;
     private static final int LIMITE_RESULTADO = 32_768;
+    private static final int LIMITE_CACHE_EXPRESSOES = 256;
+    private static final Map<String, Jsonata> CACHE_EXPRESSOES = Collections.synchronizedMap(
+            new LinkedHashMap<>(LIMITE_CACHE_EXPRESSOES, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Jsonata> eldest) {
+                    return size() > LIMITE_CACHE_EXPRESSOES;
+                }
+            });
 
     private AvaliadorJsonata() {}
 
@@ -26,13 +36,20 @@ public final class AvaliadorJsonata {
         if (expressao == null || expressao.isBlank() || expressao.length() > LIMITE_EXPRESSAO) {
             throw new IllegalArgumentException("Informe uma expressão JSONata de até " + LIMITE_EXPRESSAO + " caracteres.");
         }
+        Jsonata emCache = CACHE_EXPRESSOES.get(expressao);
+        if (emCache != null) {
+            return emCache;
+        }
+        Jsonata compilada;
         try {
-            return Jsonata.jsonata(expressao);
+            compilada = Jsonata.jsonata(expressao);
         } catch (JException e) {
             throw new IllegalArgumentException("Sintaxe JSONata inválida (" + e.getError() + ").");
         } catch (RuntimeException | StackOverflowError e) {
             throw new IllegalArgumentException("Não foi possível compilar a expressão JSONata.");
         }
+        Jsonata existente = CACHE_EXPRESSOES.putIfAbsent(expressao, compilada);
+        return existente != null ? existente : compilada;
     }
 
     static JsonNode avaliar(Jsonata expressao, JsonNode raiz, JsonNode valor) {
