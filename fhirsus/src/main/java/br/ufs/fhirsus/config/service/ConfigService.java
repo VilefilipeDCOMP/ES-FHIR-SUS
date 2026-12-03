@@ -38,7 +38,9 @@ public class ConfigService {
         this.auditoria = auditoria;
     }
 
-    private record ModeloAtivoEmCache(Long id, Integer versao, MapeamentoConfig modelo) {}
+    public record ConfiguracaoAtiva(Integer versao, MapeamentoConfig modelo) {}
+
+    private record ModeloAtivoEmCache(Long id, ConfiguracaoAtiva configuracao) {}
 
     public MapeamentoConfig validar(String conteudo) {
         return validarModelo(parser.parse(conteudo));
@@ -94,6 +96,10 @@ public class ConfigService {
 
     // Consultas sem transação evitam mascarar falhas de conexão durante o rollback.
     public Optional<MapeamentoConfig> ativaComoModelo() {
+        return ativaVersionada().map(ConfiguracaoAtiva::modelo);
+    }
+
+    public Optional<ConfiguracaoAtiva> ativaVersionada() {
         Optional<ConfigVersaoRepository.VersaoAtiva> versaoAtiva = repository.findVersaoAtiva();
         if (versaoAtiva.isEmpty()) {
             cacheAtivo.set(null);
@@ -104,18 +110,18 @@ public class ConfigService {
         ModeloAtivoEmCache atual = cacheAtivo.get();
         if (atual != null
                 && Objects.equals(atual.id(), ativa.id())
-                && Objects.equals(atual.versao(), ativa.versao())) {
-            return Optional.of(atual.modelo());
+                && Objects.equals(atual.configuracao().versao(), ativa.versao())) {
+            return Optional.of(atual.configuracao());
         }
 
         return repository.findByAtivaTrue().map(entidade -> {
-            MapeamentoConfig modelo = parser.parse(entidade.getConteudo());
+            var configuracao = new ConfiguracaoAtiva(entidade.getVersao(), parser.parse(entidade.getConteudo()));
             if (entidade.getId() != null && entidade.getVersao() != null) {
-                var novo = new ModeloAtivoEmCache(entidade.getId(), entidade.getVersao(), modelo);
+                var novo = new ModeloAtivoEmCache(entidade.getId(), configuracao);
                 cacheAtivo.accumulateAndGet(novo, (anterior, candidato) ->
                         anterior != null && anterior.id() > candidato.id() ? anterior : candidato);
             }
-            return modelo;
+            return configuracao;
         });
     }
 }
