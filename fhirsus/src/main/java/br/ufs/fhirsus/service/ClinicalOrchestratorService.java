@@ -185,10 +185,12 @@ public class ClinicalOrchestratorService {
                 }
 
                 JsonNode resultado = obterResultado(item);
-                if (resultado == null) {
-                    itemNormalizado.remove("resultado");
-                } else {
-                    itemNormalizado.set("resultado", resultado);
+                if (!item.path("resultado").isNumber()) {
+                    if (resultado == null) {
+                        itemNormalizado.remove("resultado");
+                    } else {
+                        itemNormalizado.set("resultado", resultado);
+                    }
                 }
 
                 String uuidObs = "urn:uuid:" + UUID.randomUUID();
