@@ -77,7 +77,8 @@ paths:
                 $ref: '#/components/schemas/OperationOutcome'
         '500':
           description: >-
-            A saída clínica gerada pelo mapeamento não atende ao contrato FHIR R4.
+            A saída clínica gerada pelo mapeamento não atende ao contrato FHIR R4 ou a configuração
+            de conversão ativa não pôde ser interpretada (`CONFIG_ATIVA_INVALIDA`).
             Retorna um OperationOutcome com issue.code `exception`.
           content:
             application/json:
