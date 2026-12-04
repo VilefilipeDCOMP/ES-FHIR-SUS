@@ -59,6 +59,14 @@ public class ConfigController {
         return service.versoes().stream().map(ConfigController::resumo).toList();
     }
 
+    @PostMapping("/config/versoes/{versao}/reativar")
+    public ResponseEntity<Map<String, Object>> reativar(@PathVariable int versao) {
+        return service.reativar(versao)
+                .map(v -> ResponseEntity.ok(resumo(v)))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                        "erro", "VERSAO_NAO_ENCONTRADA", "mensagem", "Versão de configuração não encontrada")));
+    }
+
     @GetMapping("/auditoria")
     public List<Map<String, Object>> auditoria() {
         return auditoriaRepository.findAllByOrderByIdDesc().stream().map(ConfigController::resumo).toList();

@@ -5,6 +5,8 @@ import br.ufs.fhirsus.config.entity.UsuarioEntity;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
 import br.ufs.fhirsus.config.repository.UsuarioRepository;
+import br.ufs.fhirsus.config.service.ConfigService;
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -19,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -50,6 +53,9 @@ class SegurancaIntegrationTest {
 
     @Autowired
     private ConfigVersaoRepository configuracoes;
+
+    @Autowired
+    private ConfigService configService;
 
     private final HttpClient cliente = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
     private final JsonMapper json = JsonMapper.builder().build();
@@ -147,6 +153,45 @@ class SegurancaIntegrationTest {
         var registro = json.readTree(consulta.body()).path(0);
         assertThat(registro.path("responsavel").asText()).isEqualTo(EDITOR);
         assertThat(registro.path("datahora").asText()).endsWith("Z");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {ADMIN, EDITOR})
+    void deveReativarVersaoHistoricaERegistrarOAutorDaTroca(String login) throws Exception {
+        String conteudo = new ClassPathResource("fixtures/config-valida.json")
+                .getContentAsString(StandardCharsets.UTF_8);
+        var antiga = configService.salvar(conteudo);
+        var atual = configService.salvar(ConfiguracaoSinteticaTeste.conteudo());
+        String caminho = "/api/config/versoes/" + antiga.getVersao() + "/reativar";
+        verificarNaoAutenticado(enviar(requisicao(caminho).POST(HttpRequest.BodyPublishers.noBody())));
+        verificarErro(enviar(autenticada(caminho, login).POST(HttpRequest.BodyPublishers.noBody())), 403, "forbidden");
+        String csrf = enviar(autenticada("/api/auth/me", login)).headers().firstValue("X-XSRF-TOKEN").orElseThrow();
+
+        var inexistente = enviar(reativar("999999", login, csrf));
+        assertThat(inexistente.statusCode()).isEqualTo(404);
+        assertThat(json.readTree(inexistente.body()).path("erro").asText()).isEqualTo("VERSAO_NAO_ENCONTRADA");
+        assertThat(configuracoes.findByAtivaTrue().orElseThrow().getId()).isEqualTo(atual.getId());
+        assertThat(auditoria.count()).isEqualTo(2);
+
+        var resposta = enviar(reativar(antiga.getVersao().toString(), login, csrf));
+        assertThat(resposta.statusCode()).as(resposta.body()).isEqualTo(200);
+        assertThat(json.readTree(resposta.body()).path("versao").asInt()).isEqualTo(antiga.getVersao());
+        assertThat(json.readTree(resposta.body()).path("criadoPor").asText()).isEqualTo(antiga.getCriadoPor());
+        assertThat(configuracoes.count()).isEqualTo(2);
+        assertThat(configuracoes.findByAtivaTrue().orElseThrow().getId()).isEqualTo(antiga.getId());
+        var evento = auditoria.findAllByOrderByIdDesc().get(0);
+        assertThat(evento.getVersaoAtual()).isEqualTo(antiga.getVersao());
+        assertThat(evento.getVersaoAnterior()).isEqualTo(atual.getVersao());
+        assertThat(evento.getResponsavel()).isEqualTo(login);
+
+        assertThat(enviar(reativar(antiga.getVersao().toString(), login, csrf)).statusCode()).isEqualTo(200);
+        assertThat(auditoria.count()).isEqualTo(3);
+    }
+
+    private HttpRequest.Builder reativar(String versao, String login, String csrf) {
+        return autenticada("/api/config/versoes/" + versao + "/reativar", login)
+                .header("X-XSRF-TOKEN", csrf)
+                .POST(HttpRequest.BodyPublishers.noBody());
     }
 
     private HttpRequest.Builder salvarConfiguracao(String configuracao) {

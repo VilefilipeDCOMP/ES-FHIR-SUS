@@ -23,6 +23,8 @@ public interface ConfigVersaoRepository extends JpaRepository<ConfigVersaoEntity
 
     Optional<ConfigVersaoEntity> findByAtivaTrue();
 
+    Optional<ConfigVersaoEntity> findByVersao(int versao);
+
     List<ConfigVersaoEntity> findAllByOrderByVersaoDesc();
 
     @Query("select coalesce(max(c.versao), 0) from ConfigVersaoEntity c")
