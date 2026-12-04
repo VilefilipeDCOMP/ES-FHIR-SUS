@@ -79,15 +79,30 @@ class ConfigValidatorTest {
         assertTrue(erros.stream().anyMatch(e -> e.caminho().endsWith("[1].caminhoDestino")));
     }
 
-    @Test
-    void mapeamentoP3SinteticoTemUmaUnicaFonteNoClasspath() {
-        var recursos = getClass().getClassLoader().resources("mapeamento-p3-sintetico.json").toList();
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "mapeamento-p3-sintetico.json",
+        "mapeamento-demo-sintetico.json",
+        "fixtures/mapeamento-mvp-sintetico.json"
+    })
+    void mapeamentosSinteticosTemUmaUnicaFonteNoClasspath(String recursoClasspath) {
+        var recursos = getClass().getClassLoader().resources(recursoClasspath).toList();
         assertEquals(1, recursos.size(), recursos.toString());
     }
 
+    @Test
+    void naoExisteMapeamentoMvpHomonimoNaRaizDoClasspath() {
+        var recursos = getClass().getClassLoader().resources("mapeamento-mvp-sintetico.json").toList();
+        assertTrue(recursos.isEmpty(), recursos.toString());
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"/fixtures/mapeamento-mvp-sintetico.json", "/mapeamento-demo-sintetico.json"})
-    void aceitaMapeamentosSinteticosDoMvpEDaDemo(String caminho) throws IOException {
+    @ValueSource(strings = {
+        "/mapeamento-p3-sintetico.json",
+        "/mapeamento-demo-sintetico.json",
+        "/fixtures/mapeamento-mvp-sintetico.json"
+    })
+    void aceitaMapeamentosSinteticosDoP3DaDemoEDoMvp(String caminho) throws IOException {
         try (var arquivo = getClass().getResourceAsStream(caminho)) {
             assertNotNull(arquivo, "Mapeamento sintético ausente: " + caminho);
             var json = new String(arquivo.readAllBytes(), StandardCharsets.UTF_8);

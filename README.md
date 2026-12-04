@@ -17,7 +17,7 @@ Plataforma de interoperabilidade clínica em **HL7 FHIR R4** composta por dois m
 
 ```bash
 cd fhirsus
-mvn --batch-mode --no-transfer-progress verify
+mvn --batch-mode --no-transfer-progress clean verify
 ```
 
 ### Frontend (`frontend/`)

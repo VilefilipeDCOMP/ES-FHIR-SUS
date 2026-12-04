@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -51,11 +52,14 @@ class MapeamentoMvpTest {
     private final MotorConversao motor = new MotorConversao();
     private final ValidadorFhir validador = new ValidadorFhir();
     private MapeamentoConfig configuracao;
+    private MapeamentoConfig configDemo;
     private JsonNode exemplos;
 
     @BeforeAll
     void carregarDadosSinteticos() throws IOException {
-        configuracao = new ConfigParser().parse(lerArquivo("/fixtures/mapeamento-mvp-sintetico.json"));
+        var parser = new ConfigParser();
+        configuracao = parser.parse(lerArquivo("/fixtures/mapeamento-mvp-sintetico.json"));
+        configDemo = parser.parse(lerArquivo("/mapeamento-demo-sintetico.json"));
         exemplos = JSON.readTree(lerArquivo("/fixtures/exemplos-mapeamento-mvp.json"));
     }
 
@@ -192,9 +196,25 @@ class MapeamentoMvpTest {
     }
 
     @Test
-    void trataValueNullExplicitoEmObservationSemTransformarEmTextoNull() throws IOException {
+    void mantemParidadeEstruturalEntreDemoEFixtureDoMvpExcetoDiferencasDocumentadas() {
+        assertEquals(
+                configuracao.mapeamentos().stream().map(Mapeamento::recurso).toList(),
+                configDemo.mapeamentos().stream().map(Mapeamento::recurso).toList());
+        assertEquals(
+                configuracao.dominios().stream().map(DominioValores::nome).toList(),
+                configDemo.dominios().stream().map(DominioValores::nome).toList());
+
+        for (int i = 0; i < configuracao.mapeamentos().size(); i++) {
+            var mvp = configuracao.mapeamentos().get(i);
+            var demo = configDemo.mapeamentos().get(i);
+            compararRegrasDemoEMvp(mvp.recurso(), "toLegado", mvp.toLegado(), demo.toLegado());
+            compararRegrasDemoEMvp(mvp.recurso(), "toFHIR", mvp.toFHIR(), demo.toFHIR());
+        }
+    }
+
+    @Test
+    void trataValueNullExplicitoEmObservationSemTransformarEmTextoNull() {
         // Arrange
-        var configDemo = new ConfigParser().parse(lerArquivo("/mapeamento-demo-sintetico.json"));
         var preliminarComNulo = observacaoFhirComValorNulo("preliminary");
         var finalComNulo = observacaoFhirComValorNulo("final");
         var esperadoPreliminar = observacaoLegadaSemResultado("PARCIAL");
@@ -330,6 +350,44 @@ class MapeamentoMvpTest {
 
     private Stream<Named<DominioValores>> dominiosConfigurados() {
         return configuracao.dominios().stream().map(dominio -> Named.named(dominio.nome(), dominio));
+    }
+
+    private static final Set<String> CONSTANTES_TERMINOLOGICAS_DEMO = Set.of(
+            "code.coding[0].system",
+            "code.coding[0].code",
+            "type.coding[0].system");
+
+    private static final Set<String> DATAS_COLETA_SPECIMEN = Set.of(
+            "amostra.dataHoraColeta",
+            "collection.collectedDateTime");
+
+    private void compararRegrasDemoEMvp(
+            String recurso,
+            String sentido,
+            List<RegraCampo> regrasMvp,
+            List<RegraCampo> regrasDemo) {
+        assertEquals(regrasMvp.size(), regrasDemo.size(), recurso + "." + sentido);
+        for (int i = 0; i < regrasMvp.size(); i++) {
+            var mvp = regrasMvp.get(i);
+            var demo = regrasDemo.get(i);
+            String contexto = recurso + "." + sentido + "[" + i + "] (" + mvp.getCaminhoDestino() + ")";
+
+            assertEquals(mvp.getCaminhoOrigem(), demo.getCaminhoOrigem(), contexto);
+            assertEquals(mvp.getCaminhoDestino(), demo.getCaminhoDestino(), contexto);
+            assertEquals(mvp.getObrigatorio(), demo.getObrigatorio(), contexto);
+            assertEquals(mvp.getCondicaoObrigatoriedade(), demo.getCondicaoObrigatoriedade(), contexto);
+
+            if ("Specimen".equals(recurso) && DATAS_COLETA_SPECIMEN.contains(mvp.getCaminhoDestino())) {
+                assertEquals(TipoConversao.TRANSFORMACAO, mvp.getTipoConversao(), contexto);
+                assertEquals(TipoConversao.DIRETA, demo.getTipoConversao(), contexto);
+            } else if (mvp.getTipoConversao() == TipoConversao.CONSTANTE
+                    && CONSTANTES_TERMINOLOGICAS_DEMO.contains(mvp.getCaminhoDestino())) {
+                assertEquals(TipoConversao.CONSTANTE, demo.getTipoConversao(), contexto);
+            } else {
+                assertEquals(mvp.getTipoConversao(), demo.getTipoConversao(), contexto);
+                assertEquals(mvp.getParametroConversao(), demo.getParametroConversao(), contexto);
+            }
+        }
     }
 
     private String lerArquivo(String caminho) throws IOException {
