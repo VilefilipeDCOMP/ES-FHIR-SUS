@@ -628,32 +628,55 @@ describe('Integração de Workspace (App.tsx)', () => {
         expect(within(tabela).queryByRole('button', { name: /^Copiar/ })).not.toBeInTheDocument();
       }
       expect(guia.queryByRole('button', { name: 'Copiar $.identifier[0].value' })).not.toBeInTheDocument();
-      const transformacao = guia.getByText('Converter ou formatar valor (TRANSFORMACAO)').closest('summary')!;
-      fireEvent.click(transformacao);
-      const catalogo = within(transformacao.closest('details')!);
-      expect(catalogo.getAllByRole('heading', { level: 4 }).map((titulo) => titulo.textContent)).toEqual([
-        'apenas_numeros — Limpar identificadores',
-        'para_decimal — Converter texto em número',
-        'formatar_data(...) — Converter datas, horas e fusos',
+      expect(
+        guia.queryByText(
+          /YAML|motor Java|Ida e volta na simulação do editor|_inverso|Aplicar inversa automaticamente|Resumo:/i
+        )
+      ).not.toBeInTheDocument();
+      expect(guia.queryByRole('columnheader', { name: 'Como configurar' })).not.toBeInTheDocument();
+      expect(guia.getByRole('columnheader', { name: 'Quando usar' })).toBeInTheDocument();
+
+      const botaoTransformacao = guia.getByRole('button', { name: /^Transformações nativas/i });
+      expect(botaoTransformacao).toHaveAttribute('aria-expanded', 'true');
+      const catalogo = within(
+        document.getElementById(botaoTransformacao.getAttribute('aria-controls')!)!
+      );
+      expect(catalogo.getAllByRole('heading', { level: 5 }).map((titulo) => titulo.textContent)).toEqual([
+        'Limpar identificadores',
+        'Converter texto em número',
+        'Converter datas, horas e fusos',
       ]);
-      expect(catalogo.getByText('"001024"')).toBeVisible();
+      expect(catalogo.getByText('"0010249"')).toBeVisible();
       expect(catalogo.getByText('92.4')).toBeVisible();
       expect(catalogo.getByText('formatar_data(dd/MM/uuuu, uuuu-MM-dd)')).toBeVisible();
       expect(catalogo.getByText('"20260114 233000"')).toBeVisible();
-      expect(catalogo.getByText(/zonaOrigem=America\/Fortaleza, zonaDestino=UTC/)).toBeVisible();
+      expect(
+        catalogo.getByText(
+          'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)'
+        )
+      ).toBeVisible();
       expect(catalogo.queryByText(/data_para_iso|iso_para_data|exige uma versão do motor compatível/i)).not.toBeInTheDocument();
 
-      const jsonata = guia.getByText('Fórmulas com JSONata').closest('summary')!;
-      fireEvent.click(jsonata);
-      expect(guia.getByRole('link', { name: 'Experimentar no Try JSONata' })).toHaveAttribute('target', '_blank');
-      expect(guia.getByRole('link', { name: 'Documentação oficial do JSONata' })).toHaveAttribute('rel', 'noopener noreferrer');
+      fireEvent.click(botaoTransformacao);
+      expect(botaoTransformacao).toHaveAttribute('aria-expanded', 'false');
 
-      const condicao = guia.getByText('Obrigatoriedade condicional (condicaoObrigatoriedade)').closest('summary')!;
-      fireEvent.click(condicao);
-      expect(condicao.closest('details')).toHaveTextContent(/2\.048 caracteres.*250 ms.*64 níveis/i);
+      const botaoJsonata = guia.getByRole('button', { name: /^Fórmulas com JSONata/i });
+      expect(botaoJsonata).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(botaoJsonata);
+      expect(botaoJsonata).toHaveAttribute('aria-expanded', 'true');
+      const painelJsonata = within(
+        document.getElementById(botaoJsonata.getAttribute('aria-controls')!)!
+      );
+      expect(painelJsonata.getByText(/2\.048 caracteres/i)).toBeVisible();
+      expect(guia.getByRole('link', { name: /Experimentar no Try JSONata/i })).toHaveAttribute('target', '_blank');
+      expect(guia.getByRole('link', { name: /Documentação oficial do JSONata/i })).toHaveAttribute('rel', 'noopener noreferrer');
 
-      const exemplos = guia.getByText('Exemplos JSON completos e tabela de erros').closest('summary')!;
-      fireEvent.click(exemplos);
+      const botaoCondicao = guia.getByRole('button', { name: /^Obrigatoriedade condicional/i });
+      expect(botaoCondicao).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(guia.getByRole('button', { name: 'Expandir todos' }));
+      expect(botaoCondicao).toHaveAttribute('aria-expanded', 'true');
+      expect(guia.getByRole('button', { name: 'Recolher todos' })).toBeInTheDocument();
+
       for (const codigo of [
         'CAMPO_OBRIGATORIO',
         'CODIGO_SEM_EQUIVALENCIA',
@@ -661,11 +684,15 @@ describe('Integração de Workspace (App.tsx)', () => {
         'CONFIGURACAO_INVALIDA',
         'DESTINO_CONFLITANTE',
       ]) {
-        expect(within(exemplos.closest('details')!).getAllByText(codigo).length).toBeGreaterThan(0);
+        expect(guia.getAllByText(codigo).length).toBeGreaterThan(0);
       }
 
-      fireEvent.click(guia.getByRole('button', { name: 'Copiar fórmula · decidir com se, então e senão' }));
-      expect(clipboard).toHaveBeenLastCalledWith(expect.stringContaining('$exists($valor)'));
+      fireEvent.click(
+        guia.getByRole('button', {
+          name: /copiar expressão · exemplo 1 · combinar valor e unidade usando \$valor e \$raiz/i,
+        })
+      );
+      expect(clipboard).toHaveBeenLastCalledWith("$string($valor) & ' ' & $raiz.valueQuantity.unit");
       fireEvent.click(guia.getByRole('button', { name: 'Copiar mapeamentoconfig de observation' }));
       expect(JSON.parse(clipboard.mock.lastCall![0]).mapeamentos[0].recurso).toBe('Observation');
       await waitFor(() => expect(guia.getAllByText('Copiado!')).toHaveLength(2));
@@ -1323,5 +1350,74 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(
       configPreview.dominios.find((d) => d.nome === 'tab_unidade_p2_inverso')?.equivalencia
     ).toEqual({ 'mg/dl': 'MG' });
+  });
+
+  it('importa os três exemplos JSON completos do guia, valida cada um e carrega suas regras no RuleDrawer', async () => {
+    const clipboard = vi.fn().mockResolvedValue(undefined);
+    const propriedade = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: clipboard },
+    });
+
+    try {
+      const { container } = render(<App />);
+      await screen.findByText(/8 conexões ativas/i);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+      const guia = within(screen.getByRole('region', { name: 'Como configurar um mapeamento' }));
+
+      const botoesExemplos = [
+        'Copiar exemplo json · transformacao',
+        'Copiar exemplo json · expressao',
+        'Copiar exemplo json · obrigatoriedade condicional',
+      ] as const;
+      const jsonsCopiados: string[] = [];
+      for (const rotulo of botoesExemplos) {
+        fireEvent.click(guia.getByRole('button', { name: rotulo }));
+        await waitFor(() => expect(clipboard).toHaveBeenCalledTimes(jsonsCopiados.length + 1));
+        jsonsCopiados.push(String(clipboard.mock.lastCall?.[0]));
+      }
+
+      for (const [idx, conteudo] of jsonsCopiados.entries()) {
+        fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+        expect(container.querySelector('input[type="file"]')?.getAttribute('accept')).toBe(
+          '.json,application/json'
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
+        const arquivo = new File([conteudo], `exemplo-guia-${idx + 1}.json`, {
+          type: 'application/json',
+        });
+        fireEvent.change(container.querySelector('input[type="file"]')!, {
+          target: { files: [arquivo] },
+        });
+        await screen.findByText(/Configuração carregada no rascunho/);
+
+        const parsed = JSON.parse(conteudo) as MapeamentoConfig;
+        const recurso = parsed.mapeamentos[0]!.recurso;
+        const sentido = parsed.mapeamentos[0]!.toFHIR.length > 0 ? 'Legado → FHIR' : 'FHIR → Legado';
+        fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+        fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {
+          target: { value: recurso },
+        });
+        fireEvent.click(screen.getByRole('button', { name: sentido }));
+        fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+        await screen.findByText(/Validação local \(mock\) concluída sem erros/i);
+      }
+
+      // O 3º exemplo importado é Observation com para_decimal + condicaoObrigatoriedade
+      fireEvent.click(screen.getByRole('button', { name: /Converter ou formatar valor.*valueQuantity\.value/i }));
+      const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+      expect(drawer.getByRole('textbox', { name: 'Parâmetro da transformação' })).toHaveValue(
+        'para_decimal'
+      );
+      expect(drawer.getByRole('textbox', { name: 'Condição de obrigatoriedade' })).toHaveValue(
+        "situacao = 'LIBERADO'"
+      );
+      fireEvent.click(drawer.getByRole('button', { name: /Fechar/i }));
+    } finally {
+      if (propriedade) Object.defineProperty(navigator, 'clipboard', propriedade);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
   });
 });
