@@ -17,16 +17,17 @@ A migração Flyway `V3__usuarios.sql` cria a tabela `usuario` e habilita login 
 
 | Papel | Acesso |
 | :--- | :--- |
-| `ADMINISTRADOR` | `/api/config/**`, `/api/auth/me`, `/api/auditoria` e `/api/usuarios/**` |
+| `ADMINISTRADOR` | `/api/config/**`, `/api/auth/me`, `/api/auditoria`, `/api/auditoria/transmissoes` e `/api/usuarios/**` |
 | `EDITOR` | `/api/config/**` e `/api/auth/me` (sem auditoria) |
 
 ### Rotas protegidas x públicas
 
 | Rota | Proteção |
 | :--- | :--- |
-| `POST /api/config`, `POST /api/config/validar`, `POST /api/config/testar` | Basic + CSRF (`ADMINISTRADOR` ou `EDITOR`) |
+| `POST /api/config`, `POST /api/config/validar`, `POST /api/config/testar`, `POST /api/config/versoes/{versao}/reativar` | Basic + CSRF (`ADMINISTRADOR` ou `EDITOR`) |
 | `GET /api/config/ativa`, `GET /api/config/versoes` | Basic (`ADMINISTRADOR` ou `EDITOR`) |
 | `GET /api/auditoria` | Basic (somente `ADMINISTRADOR`) |
+| `GET /api/auditoria/transmissoes` | Basic (somente `ADMINISTRADOR`; histórico paginado) |
 | `GET/POST /api/usuarios`, `PATCH /api/usuarios/{id}/desativar` | Basic (somente `ADMINISTRADOR`); escrita exige CSRF |
 | `GET /api/auth/me` | Basic (devolve identidade, papel e token CSRF) |
 | `/api/v1/**`, `/mock/**`, `/actuator/health`, `/openapi.yaml` | Públicas |
@@ -96,7 +97,7 @@ docker compose up --build
 
 ### 1. Banco de dados PostgreSQL
 
-Crie o banco `fhirsus` e o usuário correspondente antes de subir o Gateway (as tabelas `config_versao`, `auditoria_mapeamento` e `usuario` são criadas automaticamente pelo Flyway na inicialização, nas migrações V1, V2 e V3):
+Crie o banco `fhirsus` e o usuário correspondente antes de subir o Gateway. O Flyway aplica V1 a V5 no PostgreSQL, criando as tabelas de configuração, usuários e auditoria de transmissões e as proteções de auditoria:
 
 ```sql
 CREATE USER fhirsus WITH PASSWORD 'fhirsus';
@@ -213,7 +214,7 @@ Invoke-RestMethod -Method Post -Uri 'http://localhost:8080/api/v1/clinical/reque
     -ContentType 'application/fhir+json' -Body ($exemplos.ServiceRequest.fhir | ConvertTo-Json -Depth 10)
 ```
 
-### 6. Flyway V3, troca de versão e auditoria
+### 6. Flyway V1 a V5, troca de versão e auditoria
 
 As migrações são aplicadas pelo Flyway na subida do Gateway:
 
@@ -222,6 +223,8 @@ As migrações são aplicadas pelo Flyway na subida do Gateway:
 | `V1__config_e_auditoria.sql` | Cria `config_versao` e `auditoria_mapeamento`. |
 | `V2__trava_ativacao_config.sql` | Cria a trava de ativação atômica (`config_ativacao`). |
 | `V3__usuarios.sql` | Cria `usuario` (login, senha hash BCrypt, papel, ativo). |
+| `V4__auditoria_transmissao.sql` | Cria `auditoria_transmissao` para registrar o desfecho das requisições clínicas. |
+| `V5__proteger_auditoria.sql` | Protege registros de auditoria e cria a rotina de descarte no PostgreSQL. |
 
 Para conferir no PostgreSQL (`psql -U fhirsus -d fhirsus`):
 
@@ -233,7 +236,7 @@ ORDER BY installed_rank;
 
 #### Troca de versão (3 configurações)
 
-Cada `POST /api/config` (com autenticação + CSRF) salva uma **nova versão**, marca-a como ativa e desativa a anterior. Em banco novo, o passo 3 cria a v1. Gere dois arquivos com valores diferentes para `origem` e salve-os como v2 e v3. **Não existe endpoint de rollback**: para voltar, salve novamente o conteúdo da versão desejada — isso cria uma nova versão e preserva a trilha de auditoria.
+Cada `POST /api/config` (com autenticação + CSRF) salva uma **nova versão**, marca-a como ativa e desativa a anterior. Em banco novo, o passo 3 cria a v1. Gere dois arquivos com valores diferentes para `origem` e salve-os como v2 e v3. Para voltar a uma configuração histórica, use `POST /api/config/versoes/1/reativar` com Basic, cookie e CSRF: a v1 volta a ficar ativa **sem criar v4**, e a auditoria registra a transição `3→1`.
 
 **Linux / macOS (bash):**
 ```bash
@@ -252,6 +255,9 @@ done
 curl -fsS -u "administrador:$senha" "$api/api/config/versoes"
 curl -fsS -u "administrador:$senha" "$api/api/config/ativa"
 curl -fsS -u "administrador:$senha" "$api/api/auditoria"
+curl -fsS -u "administrador:$senha" -b "$cookies" -H "X-XSRF-TOKEN: $csrf" \
+  -X POST "$api/api/config/versoes/1/reativar"
+curl -fsS -u "administrador:$senha" "$api/api/config/ativa"
 rm -f "$cookies" /tmp/api03-v2.json /tmp/api03-v3.json
 unset senha csrf
 ```
@@ -270,9 +276,11 @@ foreach ($n in 2, 3) {
 Invoke-RestMethod @auth -Uri "$api/api/config/versoes"
 Invoke-RestMethod @auth -Uri "$api/api/config/ativa"
 Invoke-RestMethod @auth -Uri "$api/api/auditoria"
+Invoke-RestMethod @auth -WebSession $sessao -Headers $csrf -Method Post -Uri "$api/api/config/versoes/1/reativar"
+Invoke-RestMethod @auth -Uri "$api/api/config/ativa"
 ```
 
-Resultado esperado: `/api/config/ativa` aponta para a última versão; `/api/config/versoes` lista as versões em ordem decrescente; `/api/auditoria` registra cada ativação com `versaoAtual`, `versaoAnterior` e `responsavel`.
+Resultado esperado: antes da reativação, `/api/config/ativa` aponta para v3; depois, para v1. `/api/config/versoes` mantém três versões, e `/api/auditoria` registra cada ativação com `versaoAtual`, `versaoAnterior` e `responsavel`.
 
 ### 7. Cenários de erro e recuperação (API-03)
 
