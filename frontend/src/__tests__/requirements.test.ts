@@ -520,6 +520,29 @@ describe('6. Tabelas de domínio: duplicidade, renomeação compartilhada e inve
     ).toHaveLength(4);
   });
 
+  it('impede renomear domínio para um nome já existente ou vazio sem duplicar itens', () => {
+    const { configAtualizada: confDup, regrasAtualizadas: qtdDup, erro: erroDup } =
+      renomearDominioNaConfig(
+        CONFIG_INICIAL_SINTETICA,
+        'exames_clinica_para_lab',
+        'status_laudo'
+      );
+
+    expect(erroDup).toMatch(/Já existe um domínio com o nome "status_laudo"/i);
+    expect(qtdDup).toBe(0);
+    expect(confDup.dominios.filter((d) => d.nome === 'status_laudo')).toHaveLength(1);
+    expect(confDup.dominios.some((d) => d.nome === 'exames_clinica_para_lab')).toBe(true);
+    expect(listarReferenciasDominio(confDup, 'exames_clinica_para_lab')).toHaveLength(2);
+
+    const { regrasAtualizadas: qtdVazio, erro: erroVazio } = renomearDominioNaConfig(
+      CONFIG_INICIAL_SINTETICA,
+      'exames_clinica_para_lab',
+      '   '
+    );
+    expect(erroVazio).toMatch(/não pode ser vazio/i);
+    expect(qtdVazio).toBe(0);
+  });
+
   it('detecta colisão N:1 ao criar tabela inversa', () => {
     const tabelaOriginal = {
       nome: 'TAB_STATUS',

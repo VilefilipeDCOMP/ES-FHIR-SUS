@@ -1158,4 +1158,94 @@ describe('Integração de Workspace (App.tsx)', () => {
       CONFIG_INICIAL_SINTETICA
     );
   });
+
+  it('impede duplicação/sobrescrita de domínios e valida conflitos no sentido oposto ao aplicar inversa no RuleDrawer', async () => {
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    // 1) Renomear domínio existente para nome já existente no RuleDrawer deve acusar erro sem duplicar
+    fireEvent.click(screen.getByRole('button', { name: /Traduzir código por tabela.*codigoExame/i }));
+    const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.change(drawer.getByLabelText('Nome da tabela'), {
+      target: { value: 'status_laudo' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawer.getByRole('alert')).toHaveTextContent(
+      'Já existe um domínio com o nome "status_laudo".'
+    );
+
+    // 2) Criar novo domínio com nome já existente deve acusar erro sem sobrescrever
+    fireEvent.change(drawer.getByLabelText('Selecionar domínio existente'), {
+      target: { value: '__NOVO__' },
+    });
+    fireEvent.change(drawer.getByLabelText('Nome da tabela'), {
+      target: { value: 'status_laudo' },
+    });
+    fireEvent.change(drawer.getByLabelText('Valor origem linha 1'), {
+      target: { value: 'NOVO' },
+    });
+    fireEvent.change(drawer.getByLabelText('Código destino linha 1'), {
+      target: { value: 'new' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawer.getByRole('alert')).toHaveTextContent(
+      'Já existe um domínio com o nome "status_laudo".'
+    );
+
+    // 3) Criar tabela pré-existente com sufixo _inverso e validar bloqueio ao aplicar inversa
+    fireEvent.change(drawer.getByLabelText('Nome da tabela'), {
+      target: { value: 'tab_custom_inverso' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*numeroPedido/i }));
+    const drawerInverso = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.click(drawerInverso.getByRole('radio', { name: /Traduzir código por tabela/i }));
+    fireEvent.change(drawerInverso.getByLabelText('Nome da tabela'), {
+      target: { value: 'tab_custom' },
+    });
+    fireEvent.change(drawerInverso.getByLabelText('Valor origem linha 1'), {
+      target: { value: 'A' },
+    });
+    fireEvent.change(drawerInverso.getByLabelText('Código destino linha 1'), {
+      target: { value: 'B' },
+    });
+    fireEvent.click(drawerInverso.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerInverso.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawerInverso.getByRole('alert')).toHaveTextContent(
+      /já existe um domínio com o nome "tab_custom_inverso"/i
+    );
+    fireEvent.click(drawerInverso.getByRole('button', { name: 'Cancelar' }));
+
+    // 4) aplicarInversa com conflito de destino no sentido oposto deve acusar erro
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.value/i }));
+    const drawerObs = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.change(drawerObs.getByLabelText('Caminho de origem'), {
+      target: { value: '$.codigoExame' },
+    });
+    fireEvent.click(drawerObs.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerObs.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawerObs.getByRole('alert')).toHaveTextContent(
+      /Inversão automática bloqueada no sentido oposto/i
+    );
+    fireEvent.click(drawerObs.getByRole('button', { name: 'Cancelar' }));
+
+    // Confirma que status_laudo original não foi sobrescrito nem duplicado
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const configPreview = JSON.parse(screen.getByText(/"mapeamentos":/).textContent!) as MapeamentoConfig;
+    const dominiosStatusLaudo = configPreview.dominios.filter((d) => d.nome === 'status_laudo');
+    expect(dominiosStatusLaudo).toHaveLength(1);
+    expect(dominiosStatusLaudo[0]?.equivalencia).toEqual({ CONCLUIDO: 'final' });
+  });
 });

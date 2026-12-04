@@ -383,6 +383,30 @@ export function useMappingWorkspace(
         };
       }
 
+      const tabelaNormalizada = params.tabela
+        ? { ...params.tabela, nome: params.tabela.nome.trim() }
+        : undefined;
+
+      if (tabelaNormalizada) {
+        if (!tabelaNormalizada.nome) {
+          return {
+            ok: false,
+            erro: 'Informe o nome da tabela de domínio.',
+          };
+        }
+        const dominioDuplicado = draftConfig.dominios.some(
+          (d) =>
+            d.nome === tabelaNormalizada.nome &&
+            d.nome !== params.nomeDominioAnterior
+        );
+        if (dominioDuplicado) {
+          return {
+            ok: false,
+            erro: `Já existe um domínio com o nome "${tabelaNormalizada.nome}".`,
+          };
+        }
+      }
+
       // valida conflitos de destino no sentido atual antes de comitar no rascunho
       const mapAtual = draftConfig.mapeamentos.find((m) => m.recurso === recursoAtual);
       const listaAtual =
@@ -438,12 +462,41 @@ export function useMappingWorkspace(
             erro: 'Não é possível inverter uma regra cuja origem é a raiz "$".',
           };
         }
-        if (params.tabela) {
-          const { tabelaInversa, colisoes } = criarTabelaInversa(params.tabela);
+
+        const listaOposta =
+          sentidoAtual === 'LEGADO_PARA_FHIR'
+            ? (mapAtual?.toLegado ?? [])
+            : (mapAtual?.toFHIR ?? []);
+        const destinosOpostosSimulados = [
+          ...listaOposta.map((r) => r.caminhoDestino),
+          destinoInverso,
+        ];
+        const conflitosOpostos = validarDestinosDoSentido(destinosOpostosSimulados);
+        if (conflitosOpostos.size > 0) {
+          const primeiraMsg = conflitosOpostos.values().next().value as string;
+          return {
+            ok: false,
+            erro: `Inversão automática bloqueada no sentido oposto: ${primeiraMsg}`,
+          };
+        }
+
+        if (tabelaNormalizada) {
+          const { tabelaInversa, colisoes } = criarTabelaInversa(tabelaNormalizada);
           if (colisoes.length > 0) {
             return {
               ok: false,
               erro: `Inversão automática bloqueada: códigos de destino duplicados [${colisoes.join(', ')}] tornam o mapeamento inverso ambíguo.`,
+            };
+          }
+          const inversaJaExiste = draftConfig.dominios.some(
+            (d) =>
+              d.nome === tabelaInversa.nome &&
+              d.nome !== params.nomeDominioAnterior
+          );
+          if (inversaJaExiste) {
+            return {
+              ok: false,
+              erro: `Inversão automática bloqueada: já existe um domínio com o nome "${tabelaInversa.nome}".`,
             };
           }
           tabelaInversaGerada = tabelaInversa;
@@ -454,14 +507,14 @@ export function useMappingWorkspace(
         let next = structuredClone(prev);
 
         if (
-          params.tabela &&
+          tabelaNormalizada &&
           params.nomeDominioAnterior &&
-          params.nomeDominioAnterior !== params.tabela.nome
+          params.nomeDominioAnterior !== tabelaNormalizada.nome
         ) {
           next = renomearDominioNaConfig(
             next,
             params.nomeDominioAnterior,
-            params.tabela.nome
+            tabelaNormalizada.nome
           ).configAtualizada;
         }
 
@@ -495,7 +548,7 @@ export function useMappingWorkspace(
           }
         };
 
-        if (params.tabela) upsertDominio(params.tabela);
+        if (tabelaNormalizada) upsertDominio(tabelaNormalizada);
         upsertRegra(sentidoAtual, regraNormalizada, params.caminhoDestinoOriginal);
 
         if (params.aplicarInversa && regraNormalizada.tipoConversao !== 'CONSTANTE') {
@@ -536,7 +589,7 @@ export function useMappingWorkspace(
 
       return { ok: true };
     },
-    [camposLegadoAtuais, draftConfig.mapeamentos, ordemLegadoPorContexto, recursoAtual, sentidoAtual]
+    [camposLegadoAtuais, draftConfig.dominios, draftConfig.mapeamentos, ordemLegadoPorContexto, recursoAtual, sentidoAtual]
   );
 
   const removerConexao = useCallback(
