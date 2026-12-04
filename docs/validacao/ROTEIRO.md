@@ -1,6 +1,6 @@
-# API-03 — roteiro de validação em ambiente limpo
+# Roteiro de validação em ambiente limpo
 
-Este roteiro é uma instrução de execução, sem resultados registrados. Execute-o no **SHA candidato final** após integrar as dependências combinadas para a API-03 (#96, #100/#110 e #132). Um ensaio anterior é útil, mas precisa ser repetido nesse SHA. Registre somente resultados observados em `API-03-EVIDENCIAS-<sha>.md`; outro integrante deve repetir o roteiro para fechar o aceite.
+Este roteiro é uma instrução de execução, sem resultados registrados. Executar no **SHA candidato final** após integrar as dependências combinadas para a API-03 (#96, #100/#110 e #132). Registrar somente resultados observados em `API-03-EVIDENCIAS-<sha>.md`, outro integrante deve repetir o roteiro para fechar o aceite.
 
 ## 1. Pré-requisitos e isolamento
 
