@@ -1600,4 +1600,60 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(alerta403.getByText('Acesso negado (HTTP 403)', { selector: 'code' })).toBeInTheDocument();
     expect(alerta403.getByText(/Acesso negado$/i)).toBeInTheDocument();
   });
+
+  it('exibe resumo de sucesso parcial quando POST reativar retorna 200 mas GET /api/config/ativa falha', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-p2' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            versao: 1,
+            ativa: true,
+            validada: true,
+            criadoEm: '2026-12-01T10:00:00',
+            criadoPor: 'editor',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const status = within(await screen.findByRole('status'));
+    expect(
+      status.getByText('Versão 1 reativada no servidor, mas falhou o recarregamento da configuração ativa.')
+    ).toBeInTheDocument();
+    expect(status.queryByText(/Modo offline/i)).not.toBeInTheDocument();
+    expect(
+      status.getByText('Recarga da configuração ativa (/api/config/ativa)', { selector: 'code' })
+    ).toBeInTheDocument();
+    expect(status.getByText(/Falha ao buscar configuração ativa \(HTTP 503\)/i)).toBeInTheDocument();
+    expect(status.getByText('Editor desatualizado')).toBeInTheDocument();
+    expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
+  });
 });

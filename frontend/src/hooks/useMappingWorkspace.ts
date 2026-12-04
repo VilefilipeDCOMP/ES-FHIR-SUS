@@ -1061,10 +1061,10 @@ export function useMappingWorkspace(
             acao: 'REATIVAR',
             sucesso: false,
             timestamp: new Date().toISOString(),
-            mensagemResumo: `Versão ${numeroVersao} reativada, mas falhou o recarregamento da configuração ativa.`,
+            mensagemResumo: `Versão ${numeroVersao} reativada no servidor, mas falhou o recarregamento da configuração ativa.`,
             erros: [
               {
-                local: 'API /api/config/ativa',
+                local: 'Recarga da configuração ativa (/api/config/ativa)',
                 motivo:
                   errReload instanceof Error && errReload.message
                     ? errReload.message
@@ -1072,7 +1072,14 @@ export function useMappingWorkspace(
                 severidade: 'ERRO',
               },
             ],
-            avisos: [],
+            avisos: [
+              {
+                local: 'Editor desatualizado',
+                motivo:
+                  'O editor ainda exibe a configuração anterior; recarregue antes de editar ou salvar para não sobrescrever a versão reativada.',
+                severidade: 'AVISO',
+              },
+            ],
           });
         }
       } catch (err: unknown) {
