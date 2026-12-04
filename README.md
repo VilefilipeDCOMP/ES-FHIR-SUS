@@ -17,7 +17,7 @@ Plataforma de interoperabilidade clínica em **HL7 FHIR R4** composta por dois m
 
 ```bash
 cd fhirsus
-mvn --batch-mode --no-transfer-progress verify
+mvn --batch-mode --no-transfer-progress clean verify
 ```
 
 ### Frontend (`frontend/`)
@@ -29,6 +29,12 @@ npm run check
 ```
 
 O comando `npm run check` executa em sequência sem watch mode: `typecheck`, `lint`, `test:ci` e `build`.
+
+## Mapeamentos sintéticos
+
+- [P3](fhirsus/src/main/resources/mapeamento-p3-sintetico.json) é a configuração inicial do fluxo com o laboratório simulado. Os testes do backend usam o mesmo recurso no classpath, e o teste de contrato do frontend verifica a paridade com a configuração inicial da interface.
+- [Demo](fhirsus/src/main/resources/mapeamento-demo-sintetico.json) é um exemplo para demonstração com códigos clínicos sintéticos, como `EXAME-001`, e passagem direta da data de `Specimen`.
+- [MVP](fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json) é a fixture de conversão dos testes do backend e do frontend. Ela usa códigos LOINC e transformações de data em `Specimen` junto aos [payloads esperados](fhirsus/src/test/resources/fixtures/exemplos-mapeamento-mvp.json).
 
 ## Execução local ponta a ponta
 

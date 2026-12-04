@@ -140,7 +140,10 @@
         "LAB-042": "EXAME-001",
         "EXAME-001": "EXAME-001",
         "GLICEMIA-01": "EXAME-001",
-        "GLICOSE-01": "EXAME-001"
+        "GLICOSE-01": "EXAME-001",
+        "GLICOSE": "GLICOSE",
+        "COLESTEROL-TOTAL": "COLESTEROL-TOTAL",
+        "HDL": "HDL"
       }
     },
     {

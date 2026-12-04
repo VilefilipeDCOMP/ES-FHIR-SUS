@@ -347,13 +347,13 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
     }
 
     @Test
-    void deveProcessarFluxoClinicoComMapeamentoMvpSinteticoAtivoContraMockDoLaboratorio() throws Exception {
-        String configMvp = lerFixture("mapeamento-mvp-sintetico.json");
-        HttpResponse<String> salvamento = postJson("/api/config", configMvp, JSON_MEDIA_TYPE);
+    void deveProcessarFluxoClinicoComMapeamentoDemoAtivoContraMockDoLaboratorio() throws Exception {
+        String configDemo = lerFixture("mapeamento-demo-sintetico.json");
+        HttpResponse<String> salvamento = postJson("/api/config", configDemo, JSON_MEDIA_TYPE);
         assertThat(salvamento.statusCode()).isEqualTo(201);
 
-        String pedidoMvp = lerFixture("fixtures/solicitacao-bundle-entrada.json");
-        HttpResponse<String> resposta = postJson("/api/v1/clinical/requests", pedidoMvp, FHIR_JSON);
+        String pedido = lerFixture("fixtures/solicitacao-bundle-entrada.json");
+        HttpResponse<String> resposta = postJson("/api/v1/clinical/requests", pedido, FHIR_JSON);
 
         assertThat(resposta.statusCode()).as("Corpo recebido: %s", resposta.body()).isEqualTo(200);
         var validacao = validador.validar(resposta.body(), "Bundle");
