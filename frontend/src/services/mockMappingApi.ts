@@ -201,6 +201,8 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
   let ativa: MapeamentoConfig = carregarPersistencia();
 
   return {
+    modoMock: true,
+
     async buscarConfiguracaoAtiva() {
       return structuredClone(ativa);
     },
@@ -511,6 +513,24 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
         erros: [],
         avisos: [...validacao.avisos, AVISO_MOCK],
         configConfirmada: structuredClone(canonica),
+      };
+    },
+
+    async reativarVersao(versao) {
+      return {
+        acao: 'REATIVAR',
+        sucesso: false,
+        timestamp: new Date().toISOString(),
+        mensagemResumo:
+          'Reativação de versão histórica indisponível no modo mock local.',
+        erros: [
+          {
+            local: 'Modo Mock Local',
+            motivo: `Não é possível reativar a versão ${versao} no armazenamento local de demonstração. Conecte ao servidor Spring Boot.`,
+            severidade: 'ERRO',
+          },
+        ],
+        avisos: [AVISO_MOCK],
       };
     },
   };

@@ -99,8 +99,16 @@ export interface CadastroUsuarioPayload {
   papel: PapelUsuario;
 }
 
+export interface ResumoVersaoConfig {
+  versao: number;
+  ativa: boolean;
+  validada: boolean;
+  criadoEm: string;
+  criadoPor: string;
+}
+
 export interface ResultadoOperacao {
-  acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR';
+  acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR' | 'REATIVAR';
   sucesso: boolean;
   timestamp: string;
   mensagemResumo: string;

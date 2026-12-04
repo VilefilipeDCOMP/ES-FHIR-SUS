@@ -11,7 +11,10 @@ interface Props {
 }
 
 export const ResultCard: React.FC<Props> = ({ resultado, recursoAtual, sentidoAtual, onFechar, onLocalizarErro }) => {
-  const falhaInicializacao = resultado.erros.find((erro) => erro.local === 'API /api/config/ativa');
+  const falhaInicializacao =
+    resultado.acao !== 'REATIVAR'
+      ? resultado.erros.find((erro) => erro.local === 'API /api/config/ativa')
+      : undefined;
   const estiloStatus = falhaInicializacao ? 'bg-amber-50 text-amber-800'
     : resultado.sucesso ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700';
 

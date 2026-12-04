@@ -10,11 +10,19 @@ import { MappingCanvas } from '../components/mapping/MappingCanvas';
 import { CONFIG_INICIAL_SINTETICA, EXEMPLOS_SINTETICOS } from '../data/syntheticExamples';
 import { FHIR_CATALOG } from '../data/fhirCatalog';
 import { useMappingWorkspace } from '../hooks/useMappingWorkspace';
+import { httpAuthApi, codificarBasicAuth, limparCredencialBasic, type AuthGateway } from '../services/authApi';
 import { httpMappingApi } from '../services/httpMappingApi';
 import { mappingGateway, SemConfigAtivaError } from '../services/mappingGateway';
 import { criarMockMappingApi } from '../services/mockMappingApi';
 import { MAPEAMENTO_BASICO_TESTE } from '../test/mapeamentoBasico';
 import type { MapeamentoConfig } from '../types/domain';
+
+function criarAuthHttpParaTeste(): AuthGateway {
+  return {
+    ...httpAuthApi,
+    modoAutenticacaoAtivo: true,
+  };
+}
 
 function carregarMapeamentoBasico() {
   vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockResolvedValue(MAPEAMENTO_BASICO_TESTE);
@@ -29,6 +37,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
+  limparCredencialBasic();
 });
 
 describe('Integração de Workspace (App.tsx)', () => {
@@ -1419,5 +1429,231 @@ describe('Integração de Workspace (App.tsx)', () => {
       if (propriedade) Object.defineProperty(navigator, 'clipboard', propriedade);
       else Reflect.deleteProperty(navigator, 'clipboard');
     }
+  });
+
+  it('bloqueia a ação Reativar versão no modo mock e quando offline', async () => {
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+    expect(screen.getByRole('button', { name: 'Reativar versão' })).toBeDisabled();
+
+    const gatewayMock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const { result } = renderHook(() => useMappingWorkspace(gatewayMock, FHIR_CATALOG));
+    await waitFor(() => expect(result.current.carregando).toBe(false));
+    await act(async () => {
+      await result.current.reativarVersao(1);
+    });
+    expect(result.current.resultadoOperacao).toMatchObject({
+      acao: 'REATIVAR',
+      sucesso: false,
+      mensagemResumo: expect.stringContaining('modo mock local'),
+    });
+
+    vi.spyOn(httpMappingApi, 'buscarConfiguracaoAtiva').mockRejectedValueOnce(new Error('HTTP 503'));
+    render(<App gateway={httpMappingApi} />);
+    await screen.findByText(/modo offline/i);
+    const botoesReativar = screen.getAllByRole('button', { name: 'Reativar versão' });
+    expect(botoesReativar.every((btn) => (btn as HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it.each([
+    { usuario: 'editor', papel: 'EDITOR' as const, senha: 'senha-editor', token: 'csrf-editor-reativar' },
+    { usuario: 'administrador', papel: 'ADMINISTRADOR' as const, senha: 'senha-admin', token: 'csrf-admin-reativar' },
+  ])('reativa versão histórica (200) para $papel na tela de Mapeamento e recarrega a configuração ativa', async ({ usuario, papel, senha, token }) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario, papel }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': token },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: usuario } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: senha } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    const botaoReativar = screen.getByRole('button', { name: 'Reativar versão' });
+    expect(botaoReativar).toBeEnabled();
+    fireEvent.click(botaoReativar);
+
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '0' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+    expect(modal.getByRole('alert')).toHaveTextContent(/inteiro positivo/i);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            versao: 1,
+            ativa: true,
+            validada: true,
+            criadoEm: '2026-12-01T10:00:00',
+            criadoPor: 'editor',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ versao: 1, conteudo: JSON.stringify(MAPEAMENTO_BASICO_TESTE) }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const status = within(await screen.findByRole('status'));
+    expect(status.getByText('Versão 1 reativada e configuração ativa recarregada.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+
+    const chamadaReativar = fetchSpy.mock.calls.find(
+      ([url]) => url === '/api/config/versoes/1/reativar'
+    );
+    expect(chamadaReativar?.[1]).toMatchObject({
+      method: 'POST',
+      headers: {
+        Authorization: codificarBasicAuth(usuario, senha),
+        'X-XSRF-TOKEN': token,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(MAPEAMENTO_BASICO_TESTE);
+  });
+
+  it('trata erro 404 VERSAO_NAO_ENCONTRADA e 403 OperationOutcome na reativação preservando a configuração ativa', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-404' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          erro: 'VERSAO_NAO_ENCONTRADA',
+          mensagem: 'Versão de configuração não encontrada',
+        }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '999999' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const alerta404 = within(await screen.findByRole('status'));
+    expect(alerta404.getByText('Versão 999999 não encontrada.')).toBeInTheDocument();
+    expect(alerta404.getByText('VERSAO_NAO_ENCONTRADA', { selector: 'code' })).toBeInTheDocument();
+    expect(alerta404.getByText(/Versão de configuração não encontrada/i)).toBeInTheDocument();
+    expect(fetchSpy.mock.calls.filter(([url]) => url === '/api/config/ativa')).toHaveLength(1);
+    expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          resourceType: 'OperationOutcome',
+          issue: [{ severity: 'error', code: 'forbidden', diagnostics: 'Acesso negado' }],
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/fhir+json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal403 = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal403.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal403.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const alerta403 = within(await screen.findByRole('status'));
+    expect(alerta403.getByText('Acesso negado ao tentar reativar a versão.')).toBeInTheDocument();
+    expect(alerta403.getByText('Acesso negado (HTTP 403)', { selector: 'code' })).toBeInTheDocument();
+    expect(alerta403.getByText(/Acesso negado$/i)).toBeInTheDocument();
+  });
+
+  it('exibe resumo de sucesso parcial quando POST reativar retorna 200 mas GET /api/config/ativa falha', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-p2' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            versao: 1,
+            ativa: true,
+            validada: true,
+            criadoEm: '2026-12-01T10:00:00',
+            criadoPor: 'editor',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const status = within(await screen.findByRole('status'));
+    expect(
+      status.getByText('Versão 1 reativada no servidor, mas falhou o recarregamento da configuração ativa.')
+    ).toBeInTheDocument();
+    expect(status.queryByText(/Modo offline/i)).not.toBeInTheDocument();
+    expect(
+      status.getByText('Recarga da configuração ativa (/api/config/ativa)', { selector: 'code' })
+    ).toBeInTheDocument();
+    expect(status.getByText(/Falha ao buscar configuração ativa \(HTTP 503\)/i)).toBeInTheDocument();
+    expect(status.getByText('Editor desatualizado')).toBeInTheDocument();
+    expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
   });
 });
