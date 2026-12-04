@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.config.domain.ConfigParser;
 import br.ufs.fhirsus.config.domain.ConfigValidator;
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
 import br.ufs.fhirsus.config.service.AuditoriaService;
@@ -69,10 +70,10 @@ class TestarConversaoControllerTest {
 
     @BeforeAll
     void carregarFixturesMvp() {
-        configMvpJson = Fixtures.ler("mapeamento-mvp-sintetico.json");
+        configMvpJson = ConfiguracaoSinteticaTeste.conteudo();
         configMvpNode = JSON.readTree(configMvpJson);
         configMvp = configParser.parse(configMvpJson);
-        exemplosMvp = JSON.readTree(Fixtures.ler("exemplos-mapeamento-mvp.json"));
+        exemplosMvp = JSON.readTree(ConfiguracaoSinteticaTeste.exemplos());
     }
 
     @BeforeEach
@@ -301,6 +302,24 @@ class TestarConversaoControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.erro").value("REQUISICAO_INVALIDA"))
                 .andExpect(jsonPath("$.detalhes[0].caminho").value("sentido"));
+
+        mvc.perform(post("/api/config/testar").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("CONFIG_SINTAXE"))
+                .andExpect(jsonPath("$.mensagem").value("Conteúdo vazio"));
+
+        mvc.perform(post("/api/config/testar").contentType(MediaType.APPLICATION_JSON).content(new byte[0]))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("CONFIG_SINTAXE"))
+                .andExpect(jsonPath("$.mensagem").value("Conteúdo vazio"));
+
+        ObjectNode exemploAcimaDoLimite = JSON.createObjectNode();
+        exemploAcimaDoLimite.put("payload", "x".repeat(1_000_001));
+        mvc.perform(post("/api/config/testar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(montarRequisicao(configMvpNode, "Patient", "FHIR_PARA_LEGADO", exemploAcimaDoLimite)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("CONFIG_SINTAXE"));
 
         verifyNoInteractions(configRepo, auditoriaRepo, auditoriaService, labLegacyClient);
         mvc.perform(get("/api/config/ativa"))

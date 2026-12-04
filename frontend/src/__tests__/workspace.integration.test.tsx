@@ -1,18 +1,30 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import fixtureMvp from '../../../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json?raw';
-import exemplosMvpRaw from '../../../fhirsus/src/test/resources/fixtures/exemplos-mapeamento-mvp.json?raw';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fixtureMvp from '../../../fhirsus/src/main/resources/mapeamento-mvp-sintetico.json?raw';
 import App from '../App';
 import {
   MAPEAMENTO_OBSERVATION_GUIA, OBSERVATION_FHIR_GUIA, OBSERVATION_LEGADO_GUIA,
 } from '../data/mappingGuideObservation';
 import { MappingCanvas } from '../components/mapping/MappingCanvas';
-import { CONFIG_INICIAL_SINTETICA } from '../data/syntheticExamples';
+import { CONFIG_INICIAL_SINTETICA, EXEMPLOS_SINTETICOS } from '../data/syntheticExamples';
+import { FHIR_CATALOG } from '../data/fhirCatalog';
+import { useMappingWorkspace } from '../hooks/useMappingWorkspace';
 import { httpMappingApi } from '../services/httpMappingApi';
-import { mappingGateway } from '../services/mappingGateway';
+import { mappingGateway, SemConfigAtivaError } from '../services/mappingGateway';
 import { criarMockMappingApi } from '../services/mockMappingApi';
+import { MAPEAMENTO_BASICO_TESTE } from '../test/mapeamentoBasico';
 import type { MapeamentoConfig } from '../types/domain';
+
+function carregarMapeamentoBasico() {
+  vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockResolvedValue(MAPEAMENTO_BASICO_TESTE);
+}
+
+beforeEach(() => {
+  const gateway = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+  vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockImplementation(gateway.buscarConfiguracaoAtiva);
+  vi.spyOn(mappingGateway, 'salvarConfiguracao').mockImplementation(gateway.salvarConfiguracao);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -32,13 +44,14 @@ describe('Integração de Workspace (App.tsx)', () => {
       screen.getByRole('heading', { level: 1, name: 'Mapeamento De-Para' })
     ).toBeInTheDocument();
 
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ver pendências' })).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('valida os campos marcados com asterisco sob demanda e somente quando FHIR é o destino', async () => {
+    carregarMapeamentoBasico();
     const validarNoGateway = vi.spyOn(mappingGateway, 'validarConfiguracao');
     const salvarNoGateway = vi.spyOn(mappingGateway, 'salvarConfiguracao');
     render(<App />);
@@ -68,6 +81,10 @@ describe('Integração de Workspace (App.tsx)', () => {
     fireEvent.click(resultado.getByRole('button', { name: 'Fechar alerta' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
+    fireEvent.click(camposFhir.getByRole('button', { name: 'resourceType' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Valor constante' }), { target: { value: 'ServiceRequest' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar regra' }));
+
     fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
     const resultadoSalvar = within(await screen.findByRole('status'));
     expect(resultadoSalvar.getByText('Mapeie os campos obrigatórios antes de salvar.')).toBeInTheDocument();
@@ -88,7 +105,40 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(validacaoLegado.queryByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).not.toBeInTheDocument();
   });
 
+  it('permite salvar em LEGADO_PARA_FHIR quando o recurso não possui regras toFHIR e bloqueia quando há regras incompletas', async () => {
+    carregarMapeamentoBasico();
+    const salvarNoGateway = vi.spyOn(mappingGateway, 'salvarConfiguracao');
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    expect(screen.getByRole('combobox', { name: /Recurso FHIR/ })).toHaveValue('ServiceRequest');
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    const salvoServiceRequest = within(await screen.findByRole('status'));
+    expect(salvoServiceRequest.getByText(/Configuração salva no armazenamento local/i)).toBeInTheDocument();
+    expect(salvarNoGateway).toHaveBeenCalledTimes(1);
+    fireEvent.click(salvoServiceRequest.getByRole('button', { name: 'Fechar alerta' }));
+
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Patient' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    const salvoPatient = within(await screen.findByRole('status'));
+    expect(salvoPatient.getByText(/Configuração salva no armazenamento local/i)).toBeInTheDocument();
+    expect(salvarNoGateway).toHaveBeenCalledTimes(2);
+    fireEvent.click(salvoPatient.getByRole('button', { name: 'Fechar alerta' }));
+
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Observation' } });
+    fireEvent.click(screen.getByRole('button', { name: /Traduzir código por tabela.*status/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conexão' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    const erroObservation = within(await screen.findByRole('status'));
+    expect(erroObservation.getByText('Mapeie os campos obrigatórios antes de salvar.')).toBeInTheDocument();
+    expect(erroObservation.getByText('status', { selector: 'code' })).toBeInTheDocument();
+    expect(salvarNoGateway).toHaveBeenCalledTimes(2);
+  });
+
   it('importa a fixture completa na Prévia do mapeamento sem pendências de cobertura FHIR', async () => {
+    carregarMapeamentoBasico();
     const { container } = render(<App />);
     await screen.findByText(/3 conexões ativas/i);
     fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
@@ -125,7 +175,7 @@ describe('Integração de Workspace (App.tsx)', () => {
       avisos: [],
     });
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
     fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Localizar no editor (Observation · Legado → FHIR)' }));
     expect(screen.getByRole('combobox', { name: /Recurso FHIR/ })).toHaveValue('Observation');
@@ -142,30 +192,27 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('Cenário 1: carrega configuração com dois recursos e alterna entre sentidos exibindo apenas as regras da aba', async () => {
+  it('Cenário 1: abre o MVP e alterna entre sentidos exibindo apenas as regras da aba', async () => {
     render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
 
-    // Inicia em ServiceRequest -> toLegado (pois toFHIR é [] e toLegado possui 3 regras)
-    await waitFor(() => {
-      expect(screen.getByText(/3 conexões ativas/i)).toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    expect(screen.getByText(/6 conexões ativas/i)).toBeInTheDocument();
     expect(within(screen.getByRole('group', { name: 'Campos legados' }))
       .getByRole('button', { name: 'numeroPedido' })).toBeInTheDocument();
 
-    // Alterna para Legado -> FHIR em ServiceRequest (toFHIR tem 0 regras)
     fireEvent.click(screen.getByRole('button', { name: /Legado → FHIR/i }));
-    expect(screen.getByText(/0 conexões ativas/i)).toBeInTheDocument();
+    expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
 
-    // Troca para Observation em Legado -> FHIR (toFHIR tem 5 regras)
     const selectRecurso = screen.getByRole('combobox');
     fireEvent.change(selectRecurso, { target: { value: 'Observation' } });
-    expect(screen.getByText(/5 conexões ativas/i)).toBeInTheDocument();
+    expect(screen.getByText(/6 conexões ativas/i)).toBeInTheDocument();
     expect(screen.getAllByText(/valueQuantity\.value/i).length).toBeGreaterThanOrEqual(1);
   });
 
   it('permite alternar abas entre Mapeamento de campos e Prévia do mapeamento', async () => {
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
 
     const abaPrevia = screen.getByRole('button', { name: 'Prévia do mapeamento' });
     fireEvent.click(abaPrevia);
@@ -185,26 +232,27 @@ describe('Integração de Workspace (App.tsx)', () => {
   it('recolhe as regras por clique e teclado e atualiza o contador durante a troca de sentido', async () => {
     const usuario = userEvent.setup();
     render(<App />);
-    await screen.findByText('3 regras');
+    await screen.findByText('8 regras');
+    await usuario.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
 
     const controle = screen.getByRole('button', { name: /^Regras configuradas em ServiceRequest\.toLegado/i });
     const conteudo = document.getElementById(controle.getAttribute('aria-controls')!)!;
     expect(controle).toHaveAttribute('aria-expanded', 'true');
-    expect(within(conteudo).getAllByRole('button')).toHaveLength(3);
+    expect(within(conteudo).getAllByRole('button')).toHaveLength(6);
 
     await usuario.click(controle);
     expect(controle).toHaveAttribute('aria-expanded', 'false');
-    expect(controle).toHaveTextContent('3 regras');
+    expect(controle).toHaveTextContent('6 regras');
     expect(controle).toHaveTextContent('Expandir');
     expect(conteudo).not.toBeVisible();
     expect(within(conteudo).queryByRole('button')).not.toBeInTheDocument();
 
     await usuario.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
     expect(controle).toHaveTextContent('ServiceRequest.toFHIR');
-    expect(controle).toHaveTextContent('0 regras');
+    expect(controle).toHaveTextContent('8 regras');
     expect(controle).toHaveAttribute('aria-expanded', 'false');
     await usuario.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
-    expect(controle).toHaveTextContent('3 regras');
+    expect(controle).toHaveTextContent('6 regras');
 
     controle.focus();
     await usuario.keyboard('{Enter}');
@@ -216,16 +264,16 @@ describe('Integração de Workspace (App.tsx)', () => {
     await usuario.keyboard(' ');
     expect(controle).toHaveAttribute('aria-expanded', 'true');
 
-    await usuario.click(within(conteudo).getByRole('button', { name: /Copiar valor.*numeroPedido/i }));
+    await usuario.click(within(conteudo).getByRole('button', { name: /Copiar valor.*intencaoPedido/i }));
     expect(screen.getByRole('complementary', { name: 'Regras de transformação' })).toBeVisible();
   });
 
   it('abre o modal de carregar JSON e permite selecionar exemplo', async () => {
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
 
     await waitFor(() => {
-      expect(screen.getByText(/3 conexões ativas/i)).toBeInTheDocument();
+      expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
     });
 
     const botaoCarregar = screen.getByRole('button', { name: /Carregar JSON/i });
@@ -243,11 +291,12 @@ describe('Integração de Workspace (App.tsx)', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/3 conexões ativas/i)).toBeInTheDocument();
+      expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
 
-    // Clica na regra DIRETA ($.identifier[0].value -> numeroPedido)
-    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*numeroPedido/i }));
+    // Clica na regra DIRETA ($.intent -> intencaoPedido)
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*intencaoPedido/i }));
     expect(screen.getByRole('radio', { name: 'Copiar valor' })).toBeChecked();
 
     // Com o drawer ainda aberto, clica na regra DOMINIO ($.code.coding[0].code -> codigoExame)
@@ -266,7 +315,8 @@ describe('Integração de Workspace (App.tsx)', () => {
 
   it('adiciona e reordena campos legados e cria uma constante pelo destino', async () => {
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
 
     const adicionar = (caminho: string) => {
       fireEvent.click(screen.getByRole('button', { name: '+ Campo legado' }));
@@ -307,7 +357,7 @@ describe('Integração de Workspace (App.tsx)', () => {
 
   it('permite abrir uma constante pelo campo FHIR mantendo a ordem do catálogo', async () => {
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
     fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
 
     const camposFhir = within(screen.getByRole('group', { name: 'Campos FHIR' }));
@@ -321,7 +371,7 @@ describe('Integração de Workspace (App.tsx)', () => {
 
   it('lista os oito recursos do MVP e carrega um exemplo correspondente ao recurso selecionado', async () => {
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
 
     const recursos = screen.getByRole('combobox', { name: /Recurso FHIR/ });
     expect(within(recursos).getAllByRole('option').map((opcao) => opcao.textContent)).toEqual([
@@ -329,11 +379,16 @@ describe('Integração de Workspace (App.tsx)', () => {
       'Organization', 'DiagnosticReport', 'Observation', 'Specimen',
     ]);
     fireEvent.change(recursos, { target: { value: 'PractitionerRole' } });
-    expect(screen.getByText('$.code[0].coding[0].code')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    const camposFhir = within(screen.getByRole('group', { name: 'Campos FHIR' }));
+    expect(camposFhir.getByRole('button', { name: '$.code[0].coding[0].code' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Carregar JSON' }));
     fireEvent.click(screen.getByRole('button', { name: 'Usar exemplo (FHIR PractitionerRole)' }));
     const exemplo = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Conteúdo JSON' });
-    expect(JSON.parse(exemplo.value)).toHaveProperty('resourceType', 'PractitionerRole');
+    expect(JSON.parse(exemplo.value)).toEqual(EXEMPLOS_SINTETICOS.PractitionerRole.fhir);
+    fireEvent.click(screen.getByRole('button', { name: /^JSON Legado/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Usar exemplo (Legado)' }));
+    expect(JSON.parse(exemplo.value)).toEqual(EXEMPLOS_SINTETICOS.PractitionerRole.legado);
   });
 
   it.each(['LEGADO_PARA_FHIR', 'FHIR_PARA_LEGADO'] as const)(
@@ -383,7 +438,8 @@ describe('Integração de Workspace (App.tsx)', () => {
 
   it('exibe a obrigação no catálogo FHIR somente quando ele é o destino', async () => {
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
 
     const camposFhir = within(screen.getByRole('group', { name: 'Campos FHIR' }));
     const origem = camposFhir.getByRole('button', { name: '$.status', pressed: false });
@@ -408,12 +464,14 @@ describe('Integração de Workspace (App.tsx)', () => {
     );
     const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao');
     const { unmount } = render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
 
     const selecionarContexto = () => {
       if (lista === 'toFHIR') {
         fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: recurso } });
         fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
       }
     };
     selecionarContexto();
@@ -444,13 +502,13 @@ describe('Integração de Workspace (App.tsx)', () => {
 
     unmount();
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
     selecionarContexto();
     expect(obterOrdemNaTela()).toEqual(ordemEsperada);
   });
 
   it('move um campo em relação ao próximo resultado visível da busca', async () => {
-    const config = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const config = structuredClone(MAPEAMENTO_BASICO_TESTE);
     const pedido = config.mapeamentos.find((item) => item.recurso === 'ServiceRequest')!;
     pedido.toLegado[0]!.caminhoDestino = 'pedido.numero';
     pedido.toLegado[2]!.caminhoDestino = 'pedido.origem';
@@ -475,13 +533,13 @@ describe('Integração de Workspace (App.tsx)', () => {
 
   it('carrega o exercício do guia, preserva outros recursos e testa nos dois sentidos', async () => {
     const inicial = structuredClone(CONFIG_INICIAL_SINTETICA);
-    const dominioExistente = { nome: 'codigos_exames', equivalencia: { LOCAL: '9999' } };
-    inicial.dominios.push(dominioExistente);
+    const dominioExistente = inicial.dominios.find((dominio) => dominio.nome === 'codigos_exames')!;
+    dominioExistente.equivalencia.LOCAL = '9999';
     vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockResolvedValue(inicial);
     const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao')
       .mockImplementation(criarMockMappingApi(inicial).salvarConfiguracao);
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
 
     fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
     fireEvent.click(screen.getByRole('button', { name: 'Abrir Campos' }));
@@ -553,7 +611,7 @@ describe('Integração de Workspace (App.tsx)', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } });
     try {
       render(<App />);
-      await screen.findByText(/3 conexões ativas/i);
+      await screen.findByText(/8 conexões ativas/i);
       fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
       const links = screen.getByRole('navigation', { name: 'Nesta página' });
       expect(within(links).getAllByRole('link').map((link) => link.textContent)).toEqual([
@@ -564,12 +622,13 @@ describe('Integração de Workspace (App.tsx)', () => {
       expect(guia.queryByText(/Assistente externo|Pedir ajuda a um assistente de IA/i)).not.toBeInTheDocument();
       fireEvent.click(within(links).getByRole('link', { name: 'Caminhos e obrigatoriedade' }));
       expect(screen.getByRole('heading', { name: 'Caminhos e obrigatoriedade' })).toHaveFocus();
+      expect(within(links).getByRole('link', { name: 'Caminhos e obrigatoriedade' })).toHaveAttribute('aria-current', 'location');
 
       for (const tabela of guia.getAllByRole('table')) {
         expect(within(tabela).queryByRole('button', { name: /^Copiar/ })).not.toBeInTheDocument();
       }
       expect(guia.queryByRole('button', { name: 'Copiar $.identifier[0].value' })).not.toBeInTheDocument();
-      const transformacao = guia.getByText('Converter ou formatar valor (TRANSFORMACAO)', { selector: 'summary' });
+      const transformacao = guia.getByText('Converter ou formatar valor (TRANSFORMACAO)').closest('summary')!;
       fireEvent.click(transformacao);
       const catalogo = within(transformacao.closest('details')!);
       expect(catalogo.getAllByRole('heading', { level: 4 }).map((titulo) => titulo.textContent)).toEqual([
@@ -581,30 +640,70 @@ describe('Integração de Workspace (App.tsx)', () => {
       expect(catalogo.getByText('92.4')).toBeVisible();
       expect(catalogo.getByText('formatar_data(dd/MM/uuuu, uuuu-MM-dd)')).toBeVisible();
       expect(catalogo.getByText('"20260114 233000"')).toBeVisible();
-      expect(catalogo.queryByText(/data_para_iso|iso_para_data/)).not.toBeInTheDocument();
+      expect(catalogo.getByText(/zonaOrigem=America\/Fortaleza, zonaDestino=UTC/)).toBeVisible();
+      expect(catalogo.queryByText(/data_para_iso|iso_para_data|exige uma versão do motor compatível/i)).not.toBeInTheDocument();
 
-      fireEvent.click(guia.getByText('Fórmulas com JSONata', { selector: 'summary' }));
+      const jsonata = guia.getByText('Fórmulas com JSONata').closest('summary')!;
+      fireEvent.click(jsonata);
+      expect(guia.getByRole('link', { name: 'Experimentar no Try JSONata' })).toHaveAttribute('target', '_blank');
+      expect(guia.getByRole('link', { name: 'Documentação oficial do JSONata' })).toHaveAttribute('rel', 'noopener noreferrer');
+
+      const condicao = guia.getByText('Obrigatoriedade condicional (condicaoObrigatoriedade)').closest('summary')!;
+      fireEvent.click(condicao);
+      expect(condicao.closest('details')).toHaveTextContent(/2\.048 caracteres.*250 ms.*64 níveis/i);
+
+      const exemplos = guia.getByText('Exemplos JSON completos e tabela de erros').closest('summary')!;
+      fireEvent.click(exemplos);
+      for (const codigo of [
+        'CAMPO_OBRIGATORIO',
+        'CODIGO_SEM_EQUIVALENCIA',
+        'VALOR_INVALIDO',
+        'CONFIGURACAO_INVALIDA',
+        'DESTINO_CONFLITANTE',
+      ]) {
+        expect(within(exemplos.closest('details')!).getAllByText(codigo).length).toBeGreaterThan(0);
+      }
+
       fireEvent.click(guia.getByRole('button', { name: 'Copiar fórmula · decidir com se, então e senão' }));
       expect(clipboard).toHaveBeenLastCalledWith(expect.stringContaining('$exists($valor)'));
       fireEvent.click(guia.getByRole('button', { name: 'Copiar mapeamentoconfig de observation' }));
       expect(JSON.parse(clipboard.mock.lastCall![0]).mapeamentos[0].recurso).toBe('Observation');
       await waitFor(() => expect(guia.getAllByText('Copiado!')).toHaveLength(2));
+      await waitFor(() => expect(guia.queryByText('Copiado!')).not.toBeInTheDocument(), { timeout: 3500 });
     } finally {
       if (propriedade) Object.defineProperty(navigator, 'clipboard', propriedade);
       else Reflect.deleteProperty(navigator, 'clipboard');
     }
   });
 
+  it('desabilita inversa quando origem é $ no RuleDrawer', async () => {
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*numeroPedido/i }));
+    const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.queryByText('Planejado')).not.toBeInTheDocument();
+
+    const inversa = drawer.getByRole('checkbox', { name: /Aplicar inversa automaticamente/i });
+    expect(inversa).toBeEnabled();
+    fireEvent.click(inversa);
+    expect(inversa).toBeChecked();
+
+    fireEvent.change(drawer.getByLabelText('Caminho de origem'), { target: { value: '$' } });
+    expect(inversa).toBeDisabled();
+    expect(inversa).not.toBeChecked();
+  });
+
   it('gerencia domínios no rascunho, preserva as referências e exibe o guia', async () => {
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
     fireEvent.click(screen.getByRole('button', { name: 'Domínios' }));
     expect(screen.getByRole('table')).toBeInTheDocument();
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar domínio' }), { target: { value: 'status_lab' } });
-    expect(screen.queryByRole('button', { name: /^exames_clinica_para_lab/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^status_lab_para_fhir/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar domínio' }), { target: { value: 'status_resultado' } });
+    expect(screen.queryByRole('button', { name: /^codigos_exames/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^status_resultado/ })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar domínio' }), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: /^exames_clinica_para_lab/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^codigos_exames/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Excluir domínio' }));
     expect(screen.getByRole('alert')).toHaveTextContent(/referenciado/i);
     fireEvent.change(screen.getByLabelText('Nome do domínio'), { target: { value: 'exames_atualizados' } });
@@ -631,7 +730,7 @@ describe('Integração de Workspace (App.tsx)', () => {
   it('exibe selo de Prévia local ou Motor real no Testar, preserva a versão ativa e trata falha de rede', async () => {
     const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao');
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
 
     fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
     fireEvent.click(screen.getByRole('button', { name: 'Carregar exemplo de Observation no rascunho' }));
@@ -672,12 +771,10 @@ describe('Integração de Workspace (App.tsx)', () => {
   });
 
   it('confere pela interface resultado igual à conversão de referência da CONV-04, abre regra em FALHA_CONVERSAO e preserva a versão ativa', async () => {
-    const exemplosMvp = JSON.parse(exemplosMvpRaw) as Record<
-      string,
-      { fhir: Record<string, unknown>; legado: Record<string, unknown> }
-    >;
-    const practitionerRef = exemplosMvp.Practitioner!;
+    const practitionerRef = EXEMPLOS_SINTETICOS.Practitioner;
     const configAtivaInicial = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const origem = configAtivaInicial.mapeamentos[0]!.toLegado.find((regra) => regra.caminhoDestino === 'origem')!;
+    origem.parametroConversao = 'CLINICA_ATIVA';
     vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockResolvedValue(configAtivaInicial);
     const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao');
     vi.spyOn(mappingGateway, 'testarConversao').mockImplementation((params) =>
@@ -685,9 +782,9 @@ describe('Integração de Workspace (App.tsx)', () => {
     );
 
     const { container } = render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
 
-    // Importa fixture MVP apenas no rascunho (mantendo CONFIG_INICIAL_SINTETICA como ativa)
+    // Importa o MVP no rascunho e mantém a variante ativa até o descarte.
     fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
     fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
     const arquivoMvp = new File([fixtureMvp], 'mapeamento-mvp-sintetico.json', {
@@ -774,7 +871,7 @@ describe('Integração de Workspace (App.tsx)', () => {
     ).toBeInTheDocument();
     fireEvent.click(cardFalha.getByRole('button', { name: 'Abrir regra' }));
     expect(
-      within(screen.getByRole('complementary', { name: 'Regra avançada' })).getByText(
+      within(screen.getByRole('complementary', { name: 'Regras de transformação' })).getByText(
         /apenas_numeros/
       )
     ).toBeInTheDocument();
@@ -785,7 +882,446 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
     expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(
+      configAtivaInicial
+    );
+  });
+
+  it('edita TRANSFORMACAO, EXPRESSAO, condicaoObrigatoriedade e regra básica, reimporta/salva e preserva rascunho e versão ativa em erro', async () => {
+    const configAtivaInicial = structuredClone(MAPEAMENTO_BASICO_TESTE);
+    const mock = criarMockMappingApi(configAtivaInicial);
+    vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockImplementation(() => mock.buscarConfiguracaoAtiva());
+    const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao').mockImplementation((cfg) => mock.salvarConfiguracao(cfg));
+
+    const { container } = render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    // 1. Importa fixture MVP para o rascunho
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
+    const arquivoMvp = new File([fixtureMvp], 'mapeamento-mvp-sintetico.json', { type: 'application/json' });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [arquivoMvp] } });
+    await screen.findByText(/Configuração carregada no rascunho/);
+
+    // 2. Edita TRANSFORMACAO em Patient.toFHIR (birthDate)
+    fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Patient' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Converter ou formatar valor.*birthDate/i }));
+
+    let drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.getByRole('radio', { name: 'Converter ou formatar valor' })).toBeChecked();
+    expect(drawer.queryByLabelText(/Aplicar inversa automaticamente/i)).not.toBeInTheDocument();
+
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Parâmetro da transformação' }), {
+      target: { value: 'formatar_data(dd/MM/yyyy, uuuu-MM-dd)' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawer.getByRole('alert')).toHaveTextContent(/uuuu/i);
+
+    fireEvent.change(drawer.getByRole('combobox', { name: 'Função do catálogo' }), {
+      target: { value: 'para_decimal' },
+    });
+    expect(drawer.getByRole('textbox', { name: 'Parâmetro da transformação' })).toHaveValue('para_decimal');
+    fireEvent.change(drawer.getByRole('combobox', { name: 'Função do catálogo' }), {
+      target: { value: 'formatar_data' },
+    });
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Parâmetro da transformação' }), {
+      target: { value: 'formatar_data(uuuuMMdd, uuuu-MM-dd)' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(screen.queryByRole('complementary', { name: 'Regras de transformação' })).not.toBeInTheDocument();
+
+    // 3. Edita EXPRESSAO em ServiceRequest.toLegado (numeroPedido) permitindo caminhoOrigem = "$"
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'ServiceRequest' } });
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    fireEvent.click(screen.getByRole('button', { name: /Aplicar fórmula JSONata.*numeroPedido/i }));
+
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.getByRole('radio', { name: 'Aplicar fórmula JSONata' })).toBeChecked();
+    const campoExpressao = drawer.getByRole('textbox', { name: 'Expressão JSONata' });
+    expect(campoExpressao.tagName).toBe('TEXTAREA');
+
+    fireEvent.change(campoExpressao, { target: { value: '($raiz.identifier[' } });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawer.getByRole('alert')).toHaveTextContent(/JSONata válida/i);
+
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Caminho de origem' }), { target: { value: '$' } });
+    fireEvent.change(campoExpressao, { target: { value: '$raiz.identifier[0].value' } });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(screen.queryByRole('complementary', { name: 'Regras de transformação' })).not.toBeInTheDocument();
+
+    // 4. Edita condicaoObrigatoriedade e regra básica em Observation
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Observation' } });
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*unidade/i }));
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.getByLabelText(/Aplicar inversa automaticamente/i)).toBeInTheDocument();
+
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Condição de obrigatoriedade' }), {
+      target: { value: "status = 'final'" },
+    });
+    expect(drawer.getByRole('note')).toHaveTextContent(/ignora a condição de obrigatoriedade/i);
+    expect(drawer.queryByLabelText(/Aplicar inversa automaticamente/i)).not.toBeInTheDocument();
+
+    // Limpa em branco -> remove condição ao aplicar e reexibe inversa
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Condição de obrigatoriedade' }), {
+      target: { value: '   ' },
+    });
+    expect(drawer.getByLabelText(/Aplicar inversa automaticamente/i)).toBeInTheDocument();
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+
+    // Reabre, marca obrigatório + condição trimada e aplica
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*unidade/i }));
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.click(drawer.getByRole('checkbox', { name: 'Campo obrigatório na conversão' }));
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Condição de obrigatoriedade' }), {
+      target: { value: "  status = 'final'  " },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+
+    // Edita regra básica em Observation.toFHIR (valueQuantity.unit)
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Caminho de origem' }), {
+      target: { value: '$.unidadeMedida' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+
+    // 5. Exporta pela prévia, descarta, reimporta e salva preservando todas as edições
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const jsonExportado = screen.getByText(/"mapeamentos":/).textContent!;
+    const configEditada = JSON.parse(jsonExportado) as MapeamentoConfig;
+
+    const regraNascimento = configEditada.mapeamentos
+      .find((m) => m.recurso === 'Patient')?.toFHIR
+      .find((r) => r.caminhoDestino === 'birthDate');
+    expect(regraNascimento).toMatchObject({
+      tipoConversao: 'TRANSFORMACAO',
+      parametroConversao: 'formatar_data(uuuuMMdd, uuuu-MM-dd)',
+    });
+
+    const regraPedido = configEditada.mapeamentos
+      .find((m) => m.recurso === 'ServiceRequest')?.toLegado
+      .find((r) => r.caminhoDestino === 'numeroPedido');
+    expect(regraPedido).toMatchObject({
+      caminhoOrigem: '$',
+      tipoConversao: 'EXPRESSAO',
+      parametroConversao: '$raiz.identifier[0].value',
+    });
+
+    const regraUnidadeLegado = configEditada.mapeamentos
+      .find((m) => m.recurso === 'Observation')?.toLegado
+      .find((r) => r.caminhoDestino === 'unidade');
+    expect(regraUnidadeLegado).toMatchObject({
+      obrigatorio: true,
+      condicaoObrigatoriedade: "status = 'final'",
+    });
+
+    const regraUnidadeFhir = configEditada.mapeamentos
+      .find((m) => m.recurso === 'Observation')?.toFHIR
+      .find((r) => r.caminhoDestino === 'valueQuantity.unit');
+    expect(regraUnidadeFhir?.caminhoOrigem).toBe('$.unidadeMedida');
+    expect('condicaoObrigatoriedade' in regraUnidadeFhir!).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
+    const arquivoExportado = new File([jsonExportado], 'mapeamento-config.json', { type: 'application/json' });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [arquivoExportado] } });
+    await screen.findByText(/Configuração carregada no rascunho/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    await screen.findByText(/Configuração salva no armazenamento local/i);
+    expect(salvar).toHaveBeenCalledWith(configEditada);
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+
+    // 6. Erro de importação inválida preserva rascunho editado e versão ativa salva
+    fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Observation' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Caminho de origem' }), {
+      target: { value: '$.unidadeRascunho' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    const configInvalida = structuredClone(configEditada);
+    configInvalida.mapeamentos
+      .find((m) => m.recurso === 'Patient')!.toFHIR
+      .find((r) => r.caminhoDestino === 'birthDate')!.parametroConversao = 'formatar_data(dd/MM/yyyy, uuuu-MM-dd)';
+    configInvalida.mapeamentos
+      .find((m) => m.recurso === 'Observation')!.toLegado
+      .find((r) => r.caminhoDestino === 'unidade')!.condicaoObrigatoriedade = '(';
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Importar e Ativar (UC-04)' }));
+    const arquivoInvalido = new File([JSON.stringify(configInvalida)], 'invalida.json', { type: 'application/json' });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [arquivoInvalido] } });
+
+    expect(await screen.findByText(/Importação rejeitada/i)).toBeInTheDocument();
+    const alertaImportacao = within(screen.getByRole('status'));
+    expect(alertaImportacao.getByText(/parametroConversao/i)).toBeInTheDocument();
+    expect(alertaImportacao.getByText(/condicaoObrigatoriedade/i)).toBeInTheDocument();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+    expect(screen.getByText(/"mapeamentos":/).textContent).toContain('"$.unidadeRascunho"');
+    expect(await mock.buscarConfiguracaoAtiva()).toEqual(configEditada);
+  });
+
+  it('bloqueia inversão automática para TRANSFORMACAO, EXPRESSAO e regras com condicaoObrigatoriedade no hook', async () => {
+    const mock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const { result } = renderHook(() => useMappingWorkspace(mock, FHIR_CATALOG));
+    await waitFor(() => expect(result.current.carregando).toBe(false));
+
+    act(() => {
+      expect(
+        result.current.salvarRegraNoRascunho({
+          regra: {
+            tipoConversao: 'TRANSFORMACAO',
+            caminhoOrigem: '$.nasc',
+            caminhoDestino: 'birthDate',
+            parametroConversao: 'formatar_data(dd/MM/uuuu, uuuu-MM-dd)',
+            obrigatorio: false,
+          },
+          aplicarInversa: true,
+        })
+      ).toEqual({
+        ok: false,
+        erro: expect.stringContaining('TRANSFORMACAO'),
+      });
+
+      expect(
+        result.current.salvarRegraNoRascunho({
+          regra: {
+            tipoConversao: 'EXPRESSAO',
+            caminhoOrigem: '$',
+            caminhoDestino: 'numeroPedido',
+            parametroConversao: '$raiz.id',
+            obrigatorio: true,
+          },
+          aplicarInversa: true,
+        })
+      ).toEqual({
+        ok: false,
+        erro: expect.stringContaining('EXPRESSAO'),
+      });
+
+      expect(
+        result.current.salvarRegraNoRascunho({
+          regra: {
+            tipoConversao: 'DIRETA',
+            caminhoOrigem: '$.status',
+            caminhoDestino: 'situacao',
+            parametroConversao: null,
+            obrigatorio: true,
+            condicaoObrigatoriedade: "status = 'final'",
+          },
+          aplicarInversa: true,
+        })
+      ).toEqual({
+        ok: false,
+        erro: expect.stringContaining('condição de obrigatoriedade'),
+      });
+    });
+  });
+
+  it('inicia sincronizado e preserva o modelo sintético ao descartar quando a API retorna 404 SEM_CONFIG_ATIVA', async () => {
+    vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockRejectedValueOnce(
+      new SemConfigAtivaError()
+    );
+
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+    expect(screen.queryByText('Rascunho (alterações não salvas)')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Descartar' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Traduzir código por tabela.*status/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conexão' }));
+
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Descartar' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Descartar' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(
       CONFIG_INICIAL_SINTETICA
     );
+  });
+
+  it('impede duplicação/sobrescrita de domínios e valida conflitos no sentido oposto ao aplicar inversa no RuleDrawer', async () => {
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+
+    // 1) Renomear domínio existente para nome já existente no RuleDrawer deve acusar erro sem duplicar
+    fireEvent.click(
+      screen.getByRole('button', { name: /Traduzir código por tabela.*code\.coding\[0\]\.code/i })
+    );
+    const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.change(drawer.getByLabelText('Nome da tabela'), {
+      target: { value: 'status_laudo' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawer.getByRole('alert')).toHaveTextContent(
+      'Já existe um domínio com o nome "status_laudo".'
+    );
+
+    // 2) Criar novo domínio com nome já existente deve acusar erro sem sobrescrever
+    fireEvent.change(drawer.getByLabelText('Selecionar domínio existente'), {
+      target: { value: '__NOVO__' },
+    });
+    fireEvent.change(drawer.getByLabelText('Nome da tabela'), {
+      target: { value: 'status_laudo' },
+    });
+    fireEvent.change(drawer.getByLabelText('Valor origem linha 1'), {
+      target: { value: 'NOVO' },
+    });
+    fireEvent.change(drawer.getByLabelText('Código destino linha 1'), {
+      target: { value: 'new' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawer.getByRole('alert')).toHaveTextContent(
+      'Já existe um domínio com o nome "status_laudo".'
+    );
+
+    // 3) Criar tabela pré-existente com sufixo _inverso e validar bloqueio ao aplicar inversa
+    fireEvent.change(drawer.getByLabelText('Nome da tabela'), {
+      target: { value: 'tab_custom_inverso' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*intent/i }));
+    const drawerInverso = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.click(drawerInverso.getByRole('radio', { name: /Traduzir código por tabela/i }));
+    fireEvent.change(drawerInverso.getByLabelText('Nome da tabela'), {
+      target: { value: 'tab_custom' },
+    });
+    fireEvent.change(drawerInverso.getByLabelText('Valor origem linha 1'), {
+      target: { value: 'A' },
+    });
+    fireEvent.change(drawerInverso.getByLabelText('Código destino linha 1'), {
+      target: { value: 'B' },
+    });
+    fireEvent.click(drawerInverso.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerInverso.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawerInverso.getByRole('alert')).toHaveTextContent(
+      /já existe um domínio com o nome "tab_custom_inverso"/i
+    );
+    fireEvent.click(drawerInverso.getByRole('button', { name: 'Cancelar' }));
+
+    // 4) aplicarInversa com conflito de destino no sentido oposto deve acusar erro
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
+    const drawerObs = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.change(drawerObs.getByLabelText('Caminho de origem'), {
+      target: { value: '$.codigoExame' },
+    });
+    fireEvent.click(drawerObs.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerObs.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawerObs.getByRole('alert')).toHaveTextContent(
+      /Inversão automática bloqueada no sentido oposto/i
+    );
+    fireEvent.click(drawerObs.getByRole('button', { name: 'Cancelar' }));
+
+    // Confirma que status_laudo original não foi sobrescrito nem duplicado
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const configPreview = JSON.parse(screen.getByText(/"mapeamentos":/).textContent!) as MapeamentoConfig;
+    const dominiosStatusLaudo = configPreview.dominios.filter((d) => d.nome === 'status_laudo');
+    expect(dominiosStatusLaudo).toHaveLength(1);
+    expect(dominiosStatusLaudo[0]?.equivalencia).toEqual(
+      CONFIG_INICIAL_SINTETICA.dominios.find((d) => d.nome === 'status_laudo')?.equivalencia
+    );
+  });
+
+  it('permite atualizar regra recíproca existente ao reaplicar inversa automaticamente no RuleDrawer', async () => {
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+
+    // Seleciona Observation (Legado -> FHIR), onde valueQuantity.unit <-> unidade já são recíprocas
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
+    const drawerDireta = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.click(drawerDireta.getByLabelText('Campo obrigatório na conversão'));
+    fireEvent.click(drawerDireta.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerDireta.getByRole('button', { name: 'Aplicar regra' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+
+    // Converte para DOMINIO com inversa e depois reabre e atualiza mantendo aplicarInversa
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
+    const drawerDominio1 = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.click(drawerDominio1.getByRole('radio', { name: /Traduzir código por tabela/i }));
+    fireEvent.change(drawerDominio1.getByLabelText('Nome da tabela'), {
+      target: { value: 'tab_unidade_p2' },
+    });
+    fireEvent.change(drawerDominio1.getByLabelText('Valor origem linha 1'), {
+      target: { value: 'MG' },
+    });
+    fireEvent.change(drawerDominio1.getByLabelText('Código destino linha 1'), {
+      target: { value: 'mg/dL' },
+    });
+    fireEvent.click(drawerDominio1.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerDominio1.getByRole('button', { name: 'Aplicar regra' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Traduzir código por tabela.*valueQuantity\.unit/i })
+    );
+    const drawerDominio2 = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.change(drawerDominio2.getByLabelText('Código destino linha 1'), {
+      target: { value: 'mg/dl' },
+    });
+    fireEvent.click(drawerDominio2.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerDominio2.getByRole('button', { name: 'Aplicar regra' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const configPreview = JSON.parse(screen.getByText(/"mapeamentos":/).textContent!) as MapeamentoConfig;
+    const obsMap = configPreview.mapeamentos.find((m) => m.recurso === 'Observation');
+    const regrasUnidade = obsMap?.toLegado.filter((r) => r.caminhoDestino === 'unidade') ?? [];
+    expect(regrasUnidade).toHaveLength(1);
+    expect(regrasUnidade[0]).toMatchObject({
+      tipoConversao: 'DOMINIO',
+      caminhoOrigem: '$.valueQuantity.unit',
+      caminhoDestino: 'unidade',
+      parametroConversao: 'tab_unidade_p2_inverso',
+      obrigatorio: true,
+    });
+    expect(
+      configPreview.dominios.find((d) => d.nome === 'tab_unidade_p2_inverso')?.equivalencia
+    ).toEqual({ 'mg/dl': 'MG' });
   });
 });

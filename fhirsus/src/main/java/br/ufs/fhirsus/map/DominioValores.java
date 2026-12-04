@@ -1,12 +1,17 @@
 package br.ufs.fhirsus.map;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 
 public record DominioValores(String nome, Map<String, String> equivalencia) {
 
     public DominioValores {
-        equivalencia = equivalencia == null ? Map.of() : Map.copyOf(equivalencia);
+        nome = nome == null ? null : nome.strip();
+        equivalencia = equivalencia == null
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(equivalencia));
     }
 
     /**

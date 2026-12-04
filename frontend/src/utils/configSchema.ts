@@ -17,7 +17,7 @@ import {
   serializarConfigParaContrato,
   validarDestinosDoSentido,
 } from './mappingValidation';
-import { sintaxeJsonataValida } from './validarMapeamentoPorSentido';
+import { sintaxeJsonataValida, validarParametroTransformacao } from './validarMapeamentoPorSentido';
 
 export interface ResultadoValidacaoEsquema {
   ok: boolean;
@@ -357,10 +357,11 @@ function validarListaRegras(
       typeof itemRegra.caminhoOrigem === 'string' ? itemRegra.caminhoOrigem.trim() : '';
     const paramRaw = itemRegra.parametroConversao;
     const condicao = itemRegra.condicaoObrigatoriedade;
+    const condicaoTrimada = typeof condicao === 'string' ? condicao.trim() : '';
     const base = {
       caminhoDestino: destinoRaw,
       obrigatorio: Boolean(obrigatorioRaw),
-      ...((typeof condicao === 'string' || condicao === null) && { condicaoObrigatoriedade: condicao }),
+      ...(condicaoTrimada ? { condicaoObrigatoriedade: condicaoTrimada } : {}),
     };
 
     destinosParaChecagem.push(destinoRaw);
@@ -466,16 +467,37 @@ function validarListaRegras(
         tipoConversao: 'CONSTANTE',
         parametroConversao: valorConst,
       });
-    } else if (tipoRaw === 'TRANSFORMACAO' || tipoRaw === 'EXPRESSAO') {
-      const parametro = typeof paramRaw === 'string' ? paramRaw : '';
-      if (!parametro.trim() || (tipoRaw === 'EXPRESSAO' && !sintaxeJsonataValida(parametro))) {
+    } else if (tipoRaw === 'TRANSFORMACAO') {
+      const parametro = typeof paramRaw === 'string' ? paramRaw.trim() : '';
+      const erroTransformacao = validarParametroTransformacao(parametro);
+      if (erroTransformacao) {
         erros.push({
           local: `${rp}.parametroConversao`,
-          motivo: tipoRaw === 'EXPRESSAO' ? 'Informe uma expressão JSONata válida.' : 'Informe a função de transformação.',
+          motivo: erroTransformacao,
           severidade: 'ERRO',
         });
       }
-      regrasValidadas.push({ ...base, caminhoOrigem: origemRaw, tipoConversao: tipoRaw, parametroConversao: parametro });
+      regrasValidadas.push({
+        ...base,
+        caminhoOrigem: origemRaw,
+        tipoConversao: 'TRANSFORMACAO',
+        parametroConversao: parametro,
+      });
+    } else if (tipoRaw === 'EXPRESSAO') {
+      const parametro = typeof paramRaw === 'string' ? paramRaw.trim() : '';
+      if (!parametro || !sintaxeJsonataValida(parametro)) {
+        erros.push({
+          local: `${rp}.parametroConversao`,
+          motivo: 'Informe uma expressão JSONata válida.',
+          severidade: 'ERRO',
+        });
+      }
+      regrasValidadas.push({
+        ...base,
+        caminhoOrigem: origemRaw,
+        tipoConversao: 'EXPRESSAO',
+        parametroConversao: parametro,
+      });
     }
   });
 

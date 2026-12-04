@@ -11,6 +11,7 @@ import type {
   ErroValidacao,
   LinhaTerminologiaUI,
 } from '../types/ui';
+import { sintaxeJsonataValida, validarParametroTransformacao } from './validarMapeamentoPorSentido';
 
 export interface SegmentoCaminho {
   campo: string | null;
@@ -242,9 +243,12 @@ function verificarLacunasArray(no: NoSaidaValidacao, caminhoAtual: string): stri
 /** Envia apenas os campos da regra previstos no contrato. */
 export function serializarRegraParaContrato(regra: RegraCampo): RegraCampo {
   const caminhoDestino = regra.caminhoDestino.trim();
+  const condicao = typeof regra.condicaoObrigatoriedade === 'string'
+    ? regra.condicaoObrigatoriedade.trim()
+    : '';
   const obrigatoriedade = {
     obrigatorio: Boolean(regra.obrigatorio),
-    ...(regra.condicaoObrigatoriedade !== undefined && { condicaoObrigatoriedade: regra.condicaoObrigatoriedade }),
+    ...(condicao ? { condicaoObrigatoriedade: condicao } : {}),
   };
   if (regra.tipoConversao === 'CONSTANTE') {
     return {
@@ -267,7 +271,7 @@ export function serializarRegraParaContrato(regra: RegraCampo): RegraCampo {
     caminhoOrigem: regra.caminhoOrigem.trim(),
     caminhoDestino,
     tipoConversao: regra.tipoConversao,
-    parametroConversao: regra.tipoConversao === 'DOMINIO' ? regra.parametroConversao.trim() : regra.parametroConversao,
+    parametroConversao: (regra.parametroConversao ?? '').trim(),
     ...obrigatoriedade,
   };
 }
@@ -333,9 +337,23 @@ export function renomearDominioNaConfig(
   config: MapeamentoConfig,
   nomeAntigo: string,
   nomeNovo: string
-): { configAtualizada: MapeamentoConfig; regrasAtualizadas: number } {
+): { configAtualizada: MapeamentoConfig; regrasAtualizadas: number; erro?: string } {
   const next = structuredClone(config);
   const novoTrim = nomeNovo.trim();
+  if (!novoTrim) {
+    return {
+      configAtualizada: next,
+      regrasAtualizadas: 0,
+      erro: 'O nome do domínio não pode ser vazio.',
+    };
+  }
+  if (novoTrim !== nomeAntigo && next.dominios.some((d) => d.nome === novoTrim)) {
+    return {
+      configAtualizada: next,
+      regrasAtualizadas: 0,
+      erro: `Já existe um domínio com o nome "${novoTrim}".`,
+    };
+  }
   let regrasAtualizadas = 0;
 
   for (const dom of next.dominios) {
@@ -558,6 +576,43 @@ export function avaliarPendenciasRecurso(
         errosUx.push({
           local: `${localRegra}.parametroConversao`,
           motivo: 'obrigatório em CONSTANTE.',
+          severidade: 'ERRO',
+          campoDestino: regra.caminhoDestino,
+          alvo: { recurso, sentido, indiceRegra: idx, caminhoDestino: regra.caminhoDestino },
+        });
+      }
+    } else if (regra.tipoConversao === 'TRANSFORMACAO') {
+      const erroTransformacao = validarParametroTransformacao(regra.parametroConversao ?? '');
+      if (erroTransformacao) {
+        errosUx.push({
+          local: `${localRegra}.parametroConversao`,
+          motivo: erroTransformacao,
+          severidade: 'ERRO',
+          campoDestino: regra.caminhoDestino,
+          alvo: { recurso, sentido, indiceRegra: idx, caminhoDestino: regra.caminhoDestino },
+        });
+      }
+    } else if (regra.tipoConversao === 'EXPRESSAO') {
+      const expressao = (regra.parametroConversao ?? '').trim();
+      if (!expressao || !sintaxeJsonataValida(expressao)) {
+        errosUx.push({
+          local: `${localRegra}.parametroConversao`,
+          motivo: 'Informe uma expressão JSONata válida.',
+          severidade: 'ERRO',
+          campoDestino: regra.caminhoDestino,
+          alvo: { recurso, sentido, indiceRegra: idx, caminhoDestino: regra.caminhoDestino },
+        });
+      }
+    }
+
+    if (regra.condicaoObrigatoriedade != null) {
+      const condicao = typeof regra.condicaoObrigatoriedade === 'string'
+        ? regra.condicaoObrigatoriedade
+        : '';
+      if (!sintaxeJsonataValida(condicao)) {
+        errosUx.push({
+          local: `${localRegra}.condicaoObrigatoriedade`,
+          motivo: 'Informe uma condição JSONata válida.',
           severidade: 'ERRO',
           campoDestino: regra.caminhoDestino,
           alvo: { recurso, sentido, indiceRegra: idx, caminhoDestino: regra.caminhoDestino },

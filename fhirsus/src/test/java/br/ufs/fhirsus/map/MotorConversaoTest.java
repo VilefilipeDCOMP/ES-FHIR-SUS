@@ -197,10 +197,10 @@ class MotorConversaoTest {
     }
 
     @Test
-    void usaUmUnicoParDeDominioNosDoisSentidos() {
+    void usaUmUnicoParDeDominioNosDoisSentidosComEspacosNoNome() {
         // Arrange
-        var dominio = new DominioValores("exames", Map.of("lab100", "glicose01"));
-        var paraLegado = new RegraCampo("$.codigoFhir", "codigoExame", DOMINIO, "exames", true);
+        var dominio = new DominioValores(" exames\t", Map.of("lab100", "glicose01"));
+        var paraLegado = new RegraCampo("$.codigoFhir", "codigoExame", DOMINIO, "\texames ", true);
         var paraFhir = new RegraCampo("$.codigoExame", "codigoFhir", DOMINIO, "exames", true);
         var mapeamento = new Mapeamento("Observation", List.of(paraLegado), List.of(paraFhir));
         var configuracao = new MapeamentoConfig(List.of(mapeamento), List.of(dominio));
@@ -425,6 +425,44 @@ class MotorConversaoTest {
         assertEquals(esperadoDepois, resultadoDepois);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void aceitaDiretaComParametroVazioOuEmBranco(String parametro) {
+        // Arrange
+        var configuracao = config(new RegraCampo("$.codigo", "codigo", DIRETA, parametro, true));
+        var entrada = JSON.readTree("""
+                {"codigo":"PAC-001"}
+                """);
+        var esperado = JSON.readTree("""
+                {"codigo":"PAC-001"}
+                """);
+
+        // Act
+        var resultado = motor.converter(entrada, "Patient", TO_LEGADO, configuracao);
+
+        // Assert
+        relatorio.conversao(entrada, esperado, resultado);
+        assertEquals(esperado, resultado);
+    }
+
+    @Test
+    void rejeitaDiretaComParametroPreenchido() {
+        // Arrange
+        var configuracao = config(new RegraCampo("$.codigo", "codigo", DIRETA, "x", true));
+        var entrada = JSON.readTree("""
+                {"codigo":"PAC-001"}
+                """);
+
+        // Act
+        var falha = assertThrows(FalhaConversao.class,
+                () -> motor.converter(entrada, "Patient", TO_LEGADO, configuracao));
+
+        // Assert
+        relatorio.falha(entrada, CONFIGURACAO_INVALIDA, "codigo", falha);
+        assertEquals(CONFIGURACAO_INVALIDA, falha.getCodigo());
+        assertEquals("codigo", falha.getCaminho());
+    }
+
     private MapeamentoConfig config(RegraCampo... regras) {
         return new MapeamentoConfig(List.of(new Mapeamento("Patient", List.of(regras), List.of())), List.of());
     }
@@ -434,7 +472,7 @@ class MotorConversaoTest {
     }
 
     private MapeamentoConfig fixture() throws Exception {
-        try (InputStream arquivo = getClass().getResourceAsStream("/fixtures/mapeamento-mvp-sintetico.json")) {
+        try (InputStream arquivo = getClass().getResourceAsStream("/mapeamento-mvp-sintetico.json")) {
             assertNotNull(arquivo, "Fixture de mapeamento ausente.");
             return JSON.readValue(arquivo, MapeamentoConfig.class);
         }

@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import backendConfigPadraoRaw from '../../../fhirsus/src/main/resources/mapeamento-p3-sintetico.json?raw';
+import backendConfigPadraoRaw from '../../../fhirsus/src/main/resources/mapeamento-mvp-sintetico.json?raw';
 import backendConfigValidaRaw from '../../../fhirsus/src/test/resources/fixtures/config-valida.json?raw';
 import backendConfigInvalidaSemanticaRaw from '../../../fhirsus/src/test/resources/fixtures/config-invalida-semantica.json?raw';
 import backendConfigInvalidaTipoRaw from '../../../fhirsus/src/test/resources/fixtures/config-invalida-tipo-desconhecido.json?raw';
-import fixtureMvpRaw from '../../../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json?raw';
 import { FHIR_CATALOG } from '../data/fhirCatalog';
-import type { MapeamentoConfig } from '../types/domain';
 import {
   CONFIG_INICIAL_SINTETICA,
-  EXEMPLOS_FHIR_SINTETICOS,
+  EXEMPLOS_SINTETICOS,
 } from '../data/syntheticExamples';
 import { httpMappingApi } from '../services/httpMappingApi';
 import { SemConfigAtivaError } from '../services/mappingGateway';
+import { MAPEAMENTO_BASICO_TESTE } from '../test/mapeamentoBasico';
+import { RECURSOS_OFICIAIS_FHIR } from '../types/domain';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
 import { serializarConfigParaContrato } from '../utils/mappingValidation';
 
@@ -28,6 +28,11 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
     expect(validacaoBackend.ok).toBe(true);
     expect(validacaoBackend.erros).toHaveLength(0);
     expect(serializarConfigParaContrato(CONFIG_INICIAL_SINTETICA)).toEqual(backendPadrao);
+    expect(CONFIG_INICIAL_SINTETICA.mapeamentos.map(({ recurso }) => recurso)).toEqual(RECURSOS_OFICIAIS_FHIR);
+    for (const { toFHIR, toLegado } of CONFIG_INICIAL_SINTETICA.mapeamentos) {
+      expect(toFHIR.length).toBeGreaterThan(0);
+      expect(toLegado.length).toBeGreaterThan(0);
+    }
 
     const backendValida = JSON.parse(backendConfigValidaRaw) as unknown;
     expect(validarConfiguracaoDesconhecida(backendValida, FHIR_CATALOG).ok).toBe(true);
@@ -120,7 +125,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
       config: CONFIG_INICIAL_SINTETICA,
       recurso: 'ServiceRequest',
       sentido: 'FHIR_PARA_LEGADO',
-      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.fhir,
     });
     expect(erroInterno.sucesso).toBe(false);
     expect(erroInterno.erros[0]!.local).toBe('ERRO_INTERNO');
@@ -133,10 +138,10 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
     );
 
     const previa = await httpMappingApi.testarConversao({
-      config: CONFIG_INICIAL_SINTETICA,
+      config: MAPEAMENTO_BASICO_TESTE,
       recurso: 'ServiceRequest',
       sentido: 'FHIR_PARA_LEGADO',
-      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.fhir,
     });
 
     expect(previa.sucesso).toBe(true);
@@ -146,17 +151,24 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
       codigoExame: 'LAB-042',
       origem: 'CLINICA_DEMO',
     });
-    expect(previa.avisos.some((a) => a.severidade === 'AVISO' && a.motivo.includes('404'))).toBe(
-      true
-    );
+    expect(
+      previa.avisos.some(
+        (a) => a.severidade === 'AVISO' && a.local === 'Modo Mock Local'
+      )
+    ).toBe(true);
+    expect(
+      previa.avisos.some(
+        (a) =>
+          a.severidade === 'AVISO' &&
+          a.local === 'Prévia de Conversão Local' &&
+          a.motivo.includes('404')
+      )
+    ).toBe(true);
+    expect(previa.avisos).toHaveLength(2);
   });
 
   it('identifica origem MOTOR quando /api/config/testar responde 200 e expõe erro legível em falha 500', async () => {
-    const saidaMotor = {
-      numeroPedido: 'PED-001',
-      codigoExame: 'LAB-042',
-      origem: 'CLINICA_DEMO',
-    };
+    const saidaMotor = EXEMPLOS_SINTETICOS.ServiceRequest.legado;
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -172,7 +184,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
       config: CONFIG_INICIAL_SINTETICA,
       recurso: 'ServiceRequest',
       sentido: 'FHIR_PARA_LEGADO',
-      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.fhir,
     });
 
     expect(real.sucesso).toBe(true);
@@ -193,7 +205,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
       config: CONFIG_INICIAL_SINTETICA,
       recurso: 'ServiceRequest',
       sentido: 'FHIR_PARA_LEGADO',
-      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.fhir,
     });
 
     expect(falha.sucesso).toBe(false);
@@ -204,7 +216,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
   });
 
   it('diferencia CONFIG_INVALIDA de FALHA_CONVERSAO em /testar, mapeia caminho para a regra e não cai em prévia quando 404 traz erro estruturado', async () => {
-    const configMvp = JSON.parse(fixtureMvpRaw) as MapeamentoConfig;
+    const configMvp = CONFIG_INICIAL_SINTETICA;
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
@@ -226,7 +238,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
       config: configMvp,
       recurso: 'ServiceRequest',
       sentido: 'FHIR_PARA_LEGADO',
-      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.fhir,
     });
     expect(erroRascunho.sucesso).toBe(false);
     expect(erroRascunho.mensagemResumo).toBe(
@@ -256,7 +268,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
       config: configMvp,
       recurso: 'PractitionerRole',
       sentido: 'FHIR_PARA_LEGADO',
-      exemploJson: EXEMPLOS_FHIR_SINTETICOS.PractitionerRole!,
+      exemploJson: EXEMPLOS_SINTETICOS.PractitionerRole.fhir,
     });
     expect(erroConversao.sucesso).toBe(false);
     expect(erroConversao.mensagemResumo).toBe(
@@ -283,7 +295,7 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
       config: configMvp,
       recurso: 'ServiceRequest',
       sentido: 'FHIR_PARA_LEGADO',
-      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.fhir,
     });
     expect(erro404Estruturado.sucesso).toBe(false);
     expect(erro404Estruturado.origem).toBeUndefined();

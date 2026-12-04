@@ -59,7 +59,17 @@ class RegrasAvancadasTest {
                     + "20260115 093000.125+05:30, 2026-01-15T09:30:00.125+05:30",
             "'formatar_data(uuuuMMdd HHmmss, dd/MM/uuuu HH:mm:ss)', 20260115 093000, 15/01/2026 09:30:00",
             "'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)', "
-                    + "20260115 093000, 2026-01-15T12:30:00Z"
+                    + "20260115 093000, 2026-01-15T12:30:00Z",
+            "'formatar_data(uuuu-LL-dd, dd/MM/uuuu)', 2024-02-29, 29/02/2024",
+            "'formatar_data(uuuu-DDD, dd/MM/uuuu)', 2024-060, 29/02/2024",
+            "'formatar_data(YYYY-''W''ww-e, uuuu-MM-dd)', 2024-W09-5, 2024-02-29",
+            "'formatar_data(YYYY-''W''ww-E, uuuu-MM-dd)', 2024-W09-Thu, 2024-02-29",
+            "'formatar_data(YYYY-''W''ww-c, uuuu-MM-dd)', 2024-W09-5, 2024-02-29",
+            "'formatar_data(uuuu-MM-dd hh:mm B, uuuu-MM-dd HH:mm)', 2024-02-29 09:30 PM, 2024-02-29 21:30",
+            "'formatar_data(uuuu-MM-dd hh:mm B, FHIR_DATE_TIME, UTC)', 2024-02-29 09:30 AM, 2024-02-29T09:30:00Z",
+            "'formatar_data(uuuu-MM-dd HH:mm, uuuu-MM-dd hh:mm B)', 2024-02-29 21:30, 2024-02-29 09:30 PM",
+            "'formatar_data(uuuuMMdd[ HHmmss], dd/MM/uuuu[ hh:mm B])', 20260115, 15/01/2026",
+            "'formatar_data(uuuuMMdd[ HHmmss], dd/MM/uuuu[ hh:mm B])', 20260115 213000, 15/01/2026 09:30 PM"
     })
     void aplicaTransformacaoTextualDoCatalogo(String nome, String entrada, String esperado) {
         verificaTransformacaoTextual(nome, entrada, esperado);
@@ -68,9 +78,11 @@ class RegrasAvancadasTest {
     @Test
     void aplicaFormatacaoTemporalComAnoDaEra() {
         var formato = DateTimeFormatter.ofPattern("dd/MM/yyyy G", Locale.ROOT);
-        var entrada = LocalDate.of(2024, 2, 29).format(formato);
+        var formatoOrdinal = DateTimeFormatter.ofPattern("yyyy-DDD G", Locale.ROOT);
+        var data = LocalDate.of(2024, 2, 29);
 
-        verificaTransformacaoTextual("formatar_data(dd/MM/yyyy G, uuuu-MM-dd)", entrada, "2024-02-29");
+        verificaTransformacaoTextual("formatar_data(dd/MM/yyyy G, uuuu-MM-dd)", data.format(formato), "2024-02-29");
+        verificaTransformacaoTextual("formatar_data(yyyy-DDD G, uuuu-MM-dd)", data.format(formatoOrdinal), "2024-02-29");
     }
 
     private void verificaTransformacaoTextual(String nome, String entrada, String esperado) {
@@ -163,7 +175,29 @@ class RegrasAvancadasTest {
             "formatar_data(uuuuMMdd, dd/MM/uuuu, zonaDestino=UTC)",
             "formatar_data(uuuuMMdd, dd/MM/uuuu HH:mm:ss)",
             "formatar_data(HH:mm:ss, HH:mm)",
-            "formatar_data(uuuu-MM-dd hh:mm:ss, FHIR_DATE_TIME, UTC)"
+            "formatar_data(uuuu-MM-dd hh:mm:ss, FHIR_DATE_TIME, UTC)",
+            "formatar_data(uuuu-dd, dd/MM/uuuu)",
+            "formatar_data(uuuu-MM, dd/MM/uuuu)",
+            "formatar_data(MM-dd, dd/MM/uuuu)",
+            "formatar_data(YYYY-MM-dd, uuuu-MM-dd)",
+            "formatar_data(YYYY-DDD, uuuu-MM-dd)",
+            "formatar_data(uuuu-ww-e, uuuu-MM-dd)",
+            "formatar_data(uuuu-MM-EEE, uuuu-MM-dd)",
+            "formatar_data(uuuu-MM-e, uuuu-MM-dd)",
+            "formatar_data(uuuu-MM-c, uuuu-MM-dd)",
+            "formatar_data([uuuu]-MM-dd, dd/MM/uuuu)",
+            "formatar_data(uuuu-[MM]-dd, dd/MM/uuuu)",
+            "formatar_data(uuuu-MM-[dd], dd/MM/uuuu)",
+            "formatar_data([yyyy G]-MM-dd, dd/MM/uuuu)",
+            "formatar_data([yyyy]-MM-dd G, dd/MM/uuuu)",
+            "formatar_data(uuuu-[DDD], dd/MM/uuuu)",
+            "formatar_data([YYYY]-'W'ww-e, uuuu-MM-dd)",
+            "formatar_data(YYYY-'W'[ww]-e, uuuu-MM-dd)",
+            "formatar_data(YYYY-'W'ww-[e], uuuu-MM-dd)",
+            "formatar_data(uuuu-MM-dd B, uuuu-MM-dd HH:mm)",
+            "formatar_data(uuuu-MM-dd B, FHIR_DATE_TIME, UTC)",
+            "formatar_data(uuuu-MM-dd, uuuu-MM-dd B)",
+            "formatar_data(uuuu-MM-dd hh:mm[ B], uuuu-MM-dd HH:mm)"
     })
     void rejeitaConfiguracaoInvalidaMesmoComEntradaOpcionalAusente(String parametro) {
         // Arrange

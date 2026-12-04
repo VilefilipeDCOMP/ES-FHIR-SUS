@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import fixtureMvp from '../../../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json?raw';
 import { FHIR_CATALOG } from '../data/fhirCatalog';
-import {
-  CONFIG_INICIAL_SINTETICA,
-  EXEMPLO_LEGADO_SINTETICO,
-  EXEMPLOS_FHIR_SINTETICOS,
-} from '../data/syntheticExamples';
+import { OBSERVATION_FHIR_GUIA, OBSERVATION_LEGADO_GUIA } from '../data/mappingGuideObservation';
+import { CONFIG_INICIAL_SINTETICA, EXEMPLOS_SINTETICOS } from '../data/syntheticExamples';
 import { httpMappingApi } from '../services/httpMappingApi';
 import { criarMockMappingApi } from '../services/mockMappingApi';
+import { MAPEAMENTO_BASICO_TESTE } from '../test/mapeamentoBasico';
 import type { MapeamentoConfig } from '../types/domain';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
 import {
+  extrairCamposSimples,
   importarArquivoConfig,
   MAX_JSON_BYTES,
   validarEProcessarJsonTexto,
 } from '../utils/jsonIngest';
 import {
+  analisarCaminhoDestino,
+  analisarCaminhoOrigem,
   avaliarPendenciasRecurso,
   caminhoFhirAtendeRequisito,
   criarTabelaInversa,
@@ -171,7 +171,7 @@ describe('1. Validação estrutural e semântica (ConfigValidator / CT-03 — RF
 
 describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3)', () => {
   it('valida os oito recursos da fixture do MVP e preserva regras avançadas e condições', () => {
-    const original = JSON.parse(fixtureMvp) as MapeamentoConfig;
+    const original = structuredClone(CONFIG_INICIAL_SINTETICA);
     const validacao = validarConfiguracaoDesconhecida(original, FHIR_CATALOG);
     expect(validacao.ok).toBe(true);
     expect(validacao.avisos).toEqual([]);
@@ -271,12 +271,12 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
 
 describe('3. Mock fail-closed alinhado ao MotorConversao', () => {
   it('rejeita conversão com MAPEAMENTO_INEXISTENTE quando sentido está vazio ([])', async () => {
-    const mock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const mock = criarMockMappingApi(MAPEAMENTO_BASICO_TESTE);
     const res = await mock.testarConversao({
-      config: CONFIG_INICIAL_SINTETICA, // ServiceRequest.toFHIR é []
+      config: MAPEAMENTO_BASICO_TESTE,
       recurso: 'ServiceRequest',
       sentido: 'LEGADO_PARA_FHIR',
-      exemploJson: EXEMPLO_LEGADO_SINTETICO,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.legado,
     });
 
     expect(res.sucesso).toBe(false);
@@ -317,14 +317,14 @@ describe('3. Mock fail-closed alinhado ao MotorConversao', () => {
   });
 
   it('converte ServiceRequest.toLegado (FHIR_PARA_LEGADO) e Observation.toFHIR (LEGADO_PARA_FHIR) com DIRETA, DOMINIO e CONSTANTE', async () => {
-    const mock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const mock = criarMockMappingApi(MAPEAMENTO_BASICO_TESTE);
 
     // 1. ServiceRequest FHIR -> Legado
     const resToLegado = await mock.testarConversao({
-      config: CONFIG_INICIAL_SINTETICA,
+      config: MAPEAMENTO_BASICO_TESTE,
       recurso: 'ServiceRequest',
       sentido: 'FHIR_PARA_LEGADO',
-      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.fhir,
     });
     expect(resToLegado.sucesso).toBe(true);
     expect(resToLegado.payloadSaida).toEqual({
@@ -335,37 +335,23 @@ describe('3. Mock fail-closed alinhado ao MotorConversao', () => {
 
     // 2. Observation Legado -> FHIR (preserva tipo numérico 92.4 em DIRETA)
     const resToFhir = await mock.testarConversao({
-      config: CONFIG_INICIAL_SINTETICA,
+      config: MAPEAMENTO_BASICO_TESTE,
       recurso: 'Observation',
       sentido: 'LEGADO_PARA_FHIR',
-      exemploJson: EXEMPLO_LEGADO_SINTETICO,
+      exemploJson: OBSERVATION_LEGADO_GUIA,
     });
     expect(resToFhir.sucesso).toBe(true);
-    expect(resToFhir.payloadSaida).toEqual({
-      resourceType: 'Observation',
-      code: {
-        coding: [
-          {
-            system: 'https://clinica.example/codigos/exames',
-            code: 'EXAME-001',
-          },
-        ],
-      },
-      status: 'final',
-      valueQuantity: {
-        value: 92.4,
-      },
-    });
+    expect(resToFhir.payloadSaida).toEqual(OBSERVATION_FHIR_GUIA);
   });
 
   it('rejeita propriedades herdadas do protótipo (ex.: toString, constructor) não cadastradas na tabela', async () => {
-    const mock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const mock = criarMockMappingApi(MAPEAMENTO_BASICO_TESTE);
     const res = await mock.testarConversao({
-      config: CONFIG_INICIAL_SINTETICA,
+      config: MAPEAMENTO_BASICO_TESTE,
       recurso: 'Observation',
       sentido: 'LEGADO_PARA_FHIR',
       exemploJson: {
-        ...EXEMPLO_LEGADO_SINTETICO,
+        ...OBSERVATION_LEGADO_GUIA,
         situacao: 'toString',
       },
     });
@@ -405,8 +391,8 @@ describe('4. Adapter HTTP e contrato CT-04 (Cenário 6 e Cenário 7)', () => {
           mensagem: 'Configuração inválida',
           detalhes: [
             {
-              caminho: 'mapeamentos[1].toFHIR[2].parametroConversao',
-              mensagem: 'domínio inexistente: exames_lab_para_clinica',
+              caminho: 'mapeamentos[6].toFHIR[1].parametroConversao',
+              mensagem: 'domínio inexistente: codigos_exames',
             },
           ],
         }),
@@ -416,13 +402,13 @@ describe('4. Adapter HTTP e contrato CT-04 (Cenário 6 e Cenário 7)', () => {
 
     const res = await httpMappingApi.salvarConfiguracao(CONFIG_INICIAL_SINTETICA);
     expect(res.sucesso).toBe(false);
-    expect(res.erros[0]!.local).toBe('mapeamentos[1].toFHIR[2].parametroConversao');
+    expect(res.erros[0]!.local).toBe('mapeamentos[6].toFHIR[1].parametroConversao');
     expect(res.erros[0]!.alvo).toEqual({
       recurso: 'Observation',
       sentido: 'LEGADO_PARA_FHIR',
-      indiceRegra: 2,
+      indiceRegra: 1,
       caminhoDestino: 'code.coding[0].code',
-      nomeDominio: 'exames_lab_para_clinica',
+      nomeDominio: 'codigos_exames',
     });
   });
 });
@@ -437,12 +423,47 @@ describe('5. Ingestão de JSON (UC-02) e Importação JSON/YAML (UC-04 / Cenári
 
   it('processa JSON válido extraindo caminhos com índices [0]', () => {
     const res = validarEProcessarJsonTexto(
-      JSON.stringify(EXEMPLOS_FHIR_SINTETICOS.ServiceRequest),
+      JSON.stringify(EXEMPLOS_SINTETICOS.ServiceRequest.fhir),
       'exemplo_fhir.json'
     );
     expect(res.sucesso).toBe(true);
     expect(res.campos.some((c) => c.caminho === 'identifier[0].value')).toBe(true);
     expect(res.campos.some((c) => c.caminho === 'code.coding[0].code')).toBe(true);
+  });
+
+  it('trata arrays aninhados em extrairCamposSimples sem gerar caminhos inválidos', () => {
+    const avisos: Array<{ local: string; motivo: string; severidade: 'ERRO' | 'AVISO' }> = [];
+    const campos = extrairCamposSimples(
+      {
+        matriz: [[1, 2]],
+        matrizObjetos: [[{ codigo: 'ABC' }]],
+        matrizVazia: [[]],
+      },
+      '',
+      avisos
+    );
+
+    expect(campos).toEqual([
+      {
+        caminho: 'matriz[0][0]',
+        caminhoJsonPath: '$.matriz[0][0]',
+        valorExemplo: '1',
+        tipo: 'number',
+      },
+      {
+        caminho: 'matrizObjetos[0][0].codigo',
+        caminhoJsonPath: '$.matrizObjetos[0][0].codigo',
+        valorExemplo: 'ABC',
+        tipo: 'string',
+      },
+    ]);
+    expect(campos.some((c) => /\.\d+/.test(c.caminho))).toBe(false);
+    for (const campo of campos) {
+      expect(analisarCaminhoDestino(campo.caminho).ok).toBe(true);
+      expect(analisarCaminhoOrigem(campo.caminhoJsonPath!).ok).toBe(true);
+    }
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]!.local).toBe('matrizVazia[0]');
   });
 
   it('importa arquivo de configuração YAML válido no formato MapeamentoConfig real', async () => {
@@ -480,23 +501,46 @@ describe('6. Tabelas de domínio: duplicidade, renomeação compartilhada e inve
   it('Cenário 5: renomeia um domínio compartilhado atualizando todas as referências em todos os recursos e sentidos', () => {
     const refsAntes = listarReferenciasDominio(
       CONFIG_INICIAL_SINTETICA,
-      'exames_clinica_para_lab'
+      'codigos_exames'
     );
-    expect(refsAntes).toHaveLength(2); // ServiceRequest.toLegado[1] e Observation.toLegado[0]
+    expect(refsAntes).toHaveLength(4);
 
     const { configAtualizada, regrasAtualizadas } = renomearDominioNaConfig(
       CONFIG_INICIAL_SINTETICA,
-      'exames_clinica_para_lab',
+      'codigos_exames',
       'exames_clinica_renomeado'
     );
 
-    expect(regrasAtualizadas).toBe(2);
+    expect(regrasAtualizadas).toBe(4);
     expect(
       configAtualizada.dominios.some((d) => d.nome === 'exames_clinica_renomeado')
     ).toBe(true);
     expect(
       listarReferenciasDominio(configAtualizada, 'exames_clinica_renomeado')
-    ).toHaveLength(2);
+    ).toHaveLength(4);
+  });
+
+  it('impede renomear domínio para um nome já existente ou vazio sem duplicar itens', () => {
+    const { configAtualizada: confDup, regrasAtualizadas: qtdDup, erro: erroDup } =
+      renomearDominioNaConfig(
+        CONFIG_INICIAL_SINTETICA,
+        'codigos_exames',
+        'status_laudo'
+      );
+
+    expect(erroDup).toMatch(/Já existe um domínio com o nome "status_laudo"/i);
+    expect(qtdDup).toBe(0);
+    expect(confDup.dominios.filter((d) => d.nome === 'status_laudo')).toHaveLength(1);
+    expect(confDup.dominios.some((d) => d.nome === 'codigos_exames')).toBe(true);
+    expect(listarReferenciasDominio(confDup, 'codigos_exames')).toHaveLength(4);
+
+    const { regrasAtualizadas: qtdVazio, erro: erroVazio } = renomearDominioNaConfig(
+      CONFIG_INICIAL_SINTETICA,
+      'codigos_exames',
+      '   '
+    );
+    expect(erroVazio).toMatch(/não pode ser vazio/i);
+    expect(qtdVazio).toBe(0);
   });
 
   it('detecta colisão N:1 ao criar tabela inversa', () => {

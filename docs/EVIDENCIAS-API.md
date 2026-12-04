@@ -132,7 +132,7 @@ O endpoint `POST /api/v1/clinical/requests` devolve um `OperationOutcome` com `s
 O motor usa a configuração ativa e as equivalências declaradas nela. As falhas na ida interrompem o fluxo antes de chamar o laboratório. Quando o código sem equivalência vem do laboratório, o Gateway rejeita o resultado e devolve o mesmo `422`. A requisição válida seguinte retorna `200` depois da recuperação.
 
 - `mvn -o -B -pl fhirsus verify` executou **285 testes**, com zero falhas, erros ou testes ignorados. O [teste de integração do Gateway](../fhirsus/src/test/java/br/ufs/fhirsus/controller/ClinicalGatewayIntegrationTest.java) verifica os erros, o código sem equivalência nas duas direções e a recuperação.
-- No ensaio local com PostgreSQL 18.6 e a [fixture sintética do MVP](../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json), os três erros na entrada produziram os retornos aprovados e zero chamadas ao laboratório. A requisição válida seguinte retornou `200` com a observação LOINC `2345-7`. O mesmo Gateway voltou a responder após o PostgreSQL ser religado.
+- No ensaio local com PostgreSQL 18.6 e a [fixture sintética do MVP](../fhirsus/src/main/resources/mapeamento-mvp-sintetico.json), os três erros na entrada produziram os retornos aprovados e zero chamadas ao laboratório. A requisição válida seguinte retornou `200` com a observação LOINC `2345-7`. O mesmo Gateway voltou a responder após o PostgreSQL ser religado.
 
 ## Evidência da CONV-02 no P4
 
@@ -189,7 +189,7 @@ O formato `detalhes[{ caminho, mensagem }]` é o mesmo que o editor já interpre
 
 ### Testes de aceite
 
-Os testes estão em [TestarConversaoControllerTest](../fhirsus/src/test/java/br/ufs/fhirsus/config/TestarConversaoControllerTest.java), com a [fixture sintética do MVP](../fhirsus/src/test/resources/fixtures/mapeamento-mvp-sintetico.json) e os [exemplos do MVP](../fhirsus/src/test/resources/fixtures/exemplos-mapeamento-mvp.json). `ConfigVersaoRepository`, `AuditoriaMapeamentoRepository`, `AuditoriaService` e `LabLegacyClient` são *spies* do Spring. Cada chamada ao endpoint termina com `verifyNoInteractions` nesses quatro beans, o que prova zero leituras, zero gravações, zero registros de auditoria e zero chamadas ao laboratório.
+Os testes estão em [TestarConversaoControllerTest](../fhirsus/src/test/java/br/ufs/fhirsus/config/TestarConversaoControllerTest.java), com a [fixture sintética do MVP](../fhirsus/src/main/resources/mapeamento-mvp-sintetico.json) e os [exemplos do MVP](../fhirsus/src/main/resources/exemplos-mapeamento-mvp.json). `ConfigVersaoRepository`, `AuditoriaMapeamentoRepository`, `AuditoriaService` e `LabLegacyClient` são *spies* do Spring. Cada chamada ao endpoint termina com `verifyNoInteractions` nesses quatro beans, o que prova zero leituras, zero gravações, zero registros de auditoria e zero chamadas ao laboratório.
 
 | Cenário | Resultado |
 |---|---|

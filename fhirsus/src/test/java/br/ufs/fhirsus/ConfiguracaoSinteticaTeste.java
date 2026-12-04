@@ -17,11 +17,15 @@ public final class ConfiguracaoSinteticaTeste {
     private ConfiguracaoSinteticaTeste() {}
 
     public static String conteudo() {
-        return ler("fixtures/mapeamento-mvp-sintetico.json");
+        return ler("mapeamento-mvp-sintetico.json");
     }
 
     public static String conteudoLegado() {
-        return ler("mapeamento-p3-sintetico.json");
+        return ler("fixtures/mapeamento-p3-legado.json");
+    }
+
+    public static String exemplos() {
+        return ler("exemplos-mapeamento-mvp.json");
     }
 
     private static String ler(String caminho) {

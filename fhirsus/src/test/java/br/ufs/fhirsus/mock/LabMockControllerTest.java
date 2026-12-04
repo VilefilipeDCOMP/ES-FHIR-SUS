@@ -99,4 +99,41 @@ class LabMockControllerTest {
                 .content("{\"codigo_pedido\":\"PED-001\"}"))
                 .andExpect(status().isInternalServerError());
     }
+
+    @Test
+    @DisplayName("Issue #64: Mock deve rejeitar X-Mock-Delay-Ms acima de 30000 ms com HTTP 400")
+    void deveRejeitarDelayAcimaDoTetoComHttp400() throws Exception {
+        mockMvc.perform(post("/mock/lab/pedidos")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Mock-Delay-Ms", "30001")
+                .content("{\"codigo_pedido\":\"PED-001\",\"codigo_exame\":\"GLICOSE-01\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").exists());
+    }
+
+    @Test
+    @DisplayName("Issue #64: Mock deve rejeitar X-Mock-Delay-Ms negativo com HTTP 400")
+    void deveRejeitarDelayNegativoComHttp400() throws Exception {
+        mockMvc.perform(post("/mock/lab/pedidos")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Mock-Delay-Ms", "-1")
+                .content("{\"codigo_pedido\":\"PED-001\",\"codigo_exame\":\"GLICOSE-01\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").exists());
+    }
+
+    @Test
+    @DisplayName("Issue #64: Mock deve ignorar headers de simulação quando simulação estiver desabilitada")
+    void deveIgnorarHeadersDeSimulacaoQuandoDesabilitada() throws Exception {
+        MockMvc mockMvcDesabilitado = MockMvcBuilders.standaloneSetup(new LabMockController(false)).build();
+
+        mockMvcDesabilitado.perform(post("/mock/lab/pedidos")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Mock-Fail", "true")
+                .header("X-Mock-Delay-Ms", "50000")
+                .content("{\"codigo_pedido\":\"PED-001\",\"codigo_exame\":\"GLICOSE-01\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status_execucao").value("CONCLUIDO"))
+                .andExpect(jsonPath("$.codigo_pedido").value("PED-001"));
+    }
 }

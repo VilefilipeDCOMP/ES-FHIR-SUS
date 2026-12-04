@@ -3,7 +3,8 @@ package br.ufs.fhirsus.exception;
 public final class ConfiguracaoConversaoIndisponivelException extends RuntimeException {
     public enum Motivo {
         SEM_CONFIG_ATIVA,
-        BANCO_INDISPONIVEL
+        BANCO_INDISPONIVEL,
+        CONFIG_ATIVA_INVALIDA
     }
 
     private final Motivo motivo;
@@ -21,6 +22,11 @@ public final class ConfiguracaoConversaoIndisponivelException extends RuntimeExc
     public static ConfiguracaoConversaoIndisponivelException bancoIndisponivel(Throwable causa) {
         return new ConfiguracaoConversaoIndisponivelException(
                 Motivo.BANCO_INDISPONIVEL, "Banco de configurações indisponível.", causa);
+    }
+
+    public static ConfiguracaoConversaoIndisponivelException configuracaoAtivaInvalida(Throwable causa) {
+        return new ConfiguracaoConversaoIndisponivelException(
+                Motivo.CONFIG_ATIVA_INVALIDA, "A configuração de conversão ativa não pôde ser interpretada.", causa);
     }
 
     public Motivo getMotivo() {

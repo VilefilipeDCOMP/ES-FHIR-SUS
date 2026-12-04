@@ -136,8 +136,8 @@ public final class MotorConversao {
         String parametro = regra.getParametroConversao();
         return switch (regra.getTipoConversao()) {
             case DIRETA -> {
-                if (parametro != null) {
-                    throw parametroInvalido(regra, "DIRETA exige parametroConversao nulo.");
+                if (parametro != null && !parametro.isBlank()) {
+                    throw parametroInvalido(regra, "DIRETA exige parametroConversao vazio ou nulo.");
                 }
                 yield compilada.origem().ler(payload);
             }
@@ -214,7 +214,7 @@ public final class MotorConversao {
         if (nome == null || nome.isBlank()) {
             throw parametroInvalido(regra, "DOMINIO exige o nome da tabela em parametroConversao.");
         }
-        DominioValores dominio = dominios.get(nome);
+        DominioValores dominio = dominios.get(nome.strip());
         if (dominio == null) {
             throw new FalhaConversao(DOMINIO_INEXISTENTE, regra.getCaminhoDestino(),
                     "A tabela referenciada pela regra não foi configurada.");

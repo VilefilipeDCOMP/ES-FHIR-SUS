@@ -20,6 +20,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -242,5 +244,103 @@ class ClinicalGatewayControllerTest {
                 .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
                 .andExpect(jsonPath("$.issue[0].severity").value("error"))
                 .andExpect(jsonPath("$.issue[0].code").value("timeout"));
+    }
+
+    @Test
+    @DisplayName("Issue 03: Deve responder HTTP 502 com OperationOutcome quando item do laboratório vier sem código de exame")
+    void deveResponderHttp502QuandoItemDoLabVierSemCodigo() throws Exception {
+        ObjectNode respostaSemCodigo = mapper.createObjectNode();
+        respostaSemCodigo.put("status_execucao", "CONCLUIDO");
+        respostaSemCodigo.put("codigo_pedido", "PED-001");
+        respostaSemCodigo.putArray("laudo_itens").addObject().put("resultado_valor", "Reagente");
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenReturn(respostaSemCodigo);
+
+        String serviceRequestJson = """
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-006",
+                  "code": { "coding": [{ "code": "EXAME-001" }] }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(serviceRequestJson))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("transient"));
+    }
+
+    @Test
+    @DisplayName("Issue 03: Deve responder HTTP 400 com OperationOutcome para header numérico inválido")
+    void deveResponderHttp400ComOperationOutcomeParaHeaderInvalido() throws Exception {
+        mockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Simular-Delay-Lab-Ms", "nao-numerico")
+                .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("invalid"));
+    }
+
+    @Test
+    @DisplayName("Issue #64: Deve rejeitar X-Simular-Delay-Lab-Ms acima de 30000 ms com HTTP 400 OperationOutcome")
+    void deveRejeitarDelaySimuladoAcimaDoTetoComHttp400() throws Exception {
+        String serviceRequestJson = """
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-006",
+                  "code": { "coding": [{ "code": "EXAME-001" }] }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Simular-Delay-Lab-Ms", "30001")
+                .content(serviceRequestJson))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("structure"));
+
+        verifyNoInteractions(labClient);
+    }
+
+    @Test
+    @DisplayName("Issue #64: Deve ignorar headers de simulação quando simulação estiver desabilitada")
+    void deveIgnorarHeadersDeSimulacaoQuandoDesabilitada() throws Exception {
+        ServiceRequestValidator validator = new ServiceRequestValidator();
+        var configService = ConfiguracaoSinteticaTeste.servicoComConfiguracaoLegadaAtiva();
+        MotorConversaoAdapter engine = new MotorConversaoAdapter(configService);
+        LabLegacyClient clientDesabilitado = mock(LabLegacyClient.class);
+        when(clientDesabilitado.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
+                .thenReturn(criarRespostaLabPadrao());
+
+        ClinicalOrchestratorService service = new ClinicalOrchestratorService(validator, engine, clientDesabilitado);
+        MockMvc mvcSemSimulacao = MockMvcBuilders.standaloneSetup(new ClinicalGatewayController(service, false))
+                .defaultRequest(post("/").requestAttr(TentativaTransmissao.ATRIBUTO,
+                        new TentativaTransmissao(ignorada -> {}, ignorada -> {})))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        String serviceRequestJson = """
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-007",
+                  "code": { "coding": [{ "code": "EXAME-001" }] }
+                }
+                """;
+
+        mvcSemSimulacao.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Simular-Falha-Lab", "true")
+                .header("X-Simular-Delay-Lab-Ms", "50000")
+                .content(serviceRequestJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resourceType").value("Bundle"));
+
+        verify(clientDesabilitado).enviarPedidoLegado(any(), eq(false), eq(0L));
     }
 }

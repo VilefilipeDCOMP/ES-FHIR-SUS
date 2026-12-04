@@ -34,12 +34,15 @@ export const CORRECOES_CAMINHOS_GUIA = [
 ] as const;
 
 export const FORMATOS_DATA_GUIA = [
-  ['uuuu', 'Ano com 4 dígitos', '2026'],
+  ['uuuu', 'Ano com 4 dígitos (obrigatório no modo estrito; use y somente com a era G)', '2026'],
+  ['G', 'Era (ex.: d.C. ou AD); só necessária se usar y em vez de uuuu', 'd.C.'],
   ['MM', 'Mês de 01 a 12', '01'],
   ['dd', 'Dia do mês de 01 a 31', '15'],
   ['HH', 'Hora no relógio de 24 horas, de 00 a 23', '09'],
   ['mm', 'Minutos de 00 a 59', '30'],
   ['ss', 'Segundos de 00 a 59', '00'],
+  ['.SSS', 'Milissegundos com 3 dígitos', '.123'],
+  ['XXX', 'Offset ISO-8601 (diferença em relação a UTC, ou Z)', '-03:00'],
   ['FHIR_DATE_TIME', 'Data e hora completas em FHIR, com fuso', '2026-01-15T09:30:00-03:00'],
 ] as const;
 
@@ -71,25 +74,32 @@ export const EXEMPLOS_DATA_GUIA: ExemploData[] = [
     titulo: 'Data e hora com fuso em Specimen',
     casos: [
       {
-        titulo: 'Ida do legado para FHIR',
+        titulo: 'Origem posicional (sem fuso na entrada)',
         entrada: '"20260115 093000"',
         regra: 'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza)',
         saida: '"2026-01-15T09:30:00-03:00"',
-        dica: 'Como a entrada não informa o fuso, a regra interpreta o valor no horário local de Fortaleza (−03:00 neste exemplo).',
+        dica: 'Como a entrada não informa o fuso, o 3º argumento posicional (ou zonaOrigem=) interpreta o valor no horário local de Fortaleza (−03:00).',
       },
       {
-        titulo: 'Conversão para UTC',
+        titulo: 'Origem e destino nomeados (zonaOrigem= e zonaDestino=)',
         entrada: '"20260115 093000"',
         regra: 'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)',
         saida: '"2026-01-15T12:30:00Z"',
-        dica: 'A conversão soma três horas. 9h30 em Fortaleza corresponde a 12h30 em UTC neste exemplo.',
+        dica: 'A conversão soma três horas. 9h30 em Fortaleza corresponde a 12h30 em UTC.',
       },
       {
-        titulo: 'Volta de FHIR para o legado',
+        titulo: 'Somente zonaDestino= (entrada já inclui fuso ou offset)',
         entrada: '"2026-01-15T02:30:00Z"',
         regra: 'formatar_data(FHIR_DATE_TIME, uuuuMMdd HHmmss, zonaDestino=America/Fortaleza)',
         saida: '"20260114 233000"',
-        dica: 'A conversão subtrai três horas. Em Fortaleza, o horário cai às 23h30 do dia anterior.',
+        dica: 'Somente zonaDestino= só é válido quando o formato de entrada já traz fuso ou offset (como FHIR_DATE_TIME ou XXX). Sem fuso na entrada, o motor exige zonaOrigem= e rejeita com CONFIGURACAO_INVALIDA.',
+      },
+      {
+        titulo: 'Padrões com vírgula ou parênteses entre aspas duplas',
+        entrada: '"2026-01-15T12:30:00.123Z"',
+        regra: 'formatar_data("uuuu-MM-dd\'T\'HH:mm:ss.SSSXXX", "dd/MM/uuuu, HH:mm:ss", zonaDestino=America/Fortaleza)',
+        saida: '"15/01/2026, 09:30:00"',
+        dica: 'Quando um padrão contém vírgula ou parênteses, envolva o argumento em aspas duplas (").',
       },
     ],
   },
@@ -157,8 +167,99 @@ export const FORMULAS_GUIA = [
     saida: 'true para "final", false para "preliminary"',
     passos: [
       'Com a regra marcada como obrigatória, coloque a fórmula em condicaoObrigatoriedade.',
-      'A pergunta olha o status no JSON inteiro. A resposta precisa ser verdadeiro ou falso.',
+      'A pergunta olha o status no JSON inteiro. A resposta precisa ser verdadeiro ou falso (booleano).',
       'Se a resposta for verdadeira, valueQuantity.value é obrigatório. Para um resultado preliminar, ele pode ficar ausente.',
     ],
   },
+] as const;
+
+export const QUAL_REGRA_ESCOLHER_GUIA = [
+  ['Copiar campo mantendo o tipo', 'DIRETA', 'Editor visual'],
+  ['Gravar texto fixo (ex.: resourceType ou system)', 'CONSTANTE', 'Editor visual'],
+  ['Traduzir códigos entre tabelas (ex.: exame, status)', 'DOMINIO', 'Editor visual'],
+  ['Limpar dígitos, converter vírgula decimal ou formatar data/fuso', 'TRANSFORMACAO', 'JSON/YAML (Prévia do mapeamento)'],
+  ['Combinar campos, filtrar listas ou formatar número para texto', 'EXPRESSAO', 'JSON/YAML (Prévia do mapeamento)'],
+  ['Exigir um campo só quando outro campo atender uma condição', 'condicaoObrigatoriedade', 'JSON/YAML (Prévia do mapeamento)'],
+] as const;
+
+export const EXEMPLOS_CONFIG_AVANCADAS_GUIA = [
+  {
+    titulo: 'Exemplo JSON · TRANSFORMACAO (para_decimal)',
+    descricao: 'Converte resultado textual com vírgula ("92,4") em número JSON (92.4) no sentido Legado → FHIR.',
+    config: {
+      mapeamentos: [
+        {
+          recurso: 'Observation',
+          toFHIR: [
+            { caminhoDestino: 'resourceType', tipoConversao: 'CONSTANTE', parametroConversao: 'Observation', obrigatorio: true },
+            { caminhoDestino: 'status', tipoConversao: 'CONSTANTE', parametroConversao: 'final', obrigatorio: true },
+            { caminhoDestino: 'code.coding[0].system', tipoConversao: 'CONSTANTE', parametroConversao: 'http://loinc.org', obrigatorio: true },
+            { caminhoOrigem: '$.codigoExame', caminhoDestino: 'code.coding[0].code', tipoConversao: 'DIRETA', parametroConversao: null, obrigatorio: true },
+            { caminhoOrigem: '$.resultado', caminhoDestino: 'valueQuantity.value', tipoConversao: 'TRANSFORMACAO', parametroConversao: 'para_decimal', obrigatorio: true },
+          ],
+          toLegado: [],
+        },
+      ],
+      dominios: [],
+    },
+  },
+  {
+    titulo: 'Exemplo JSON · EXPRESSAO (JSONata)',
+    descricao: 'Formata o número FHIR (92.4) para texto com vírgula ("92,4") no sentido FHIR → Legado quando o valor existe.',
+    config: {
+      mapeamentos: [
+        {
+          recurso: 'Observation',
+          toFHIR: [],
+          toLegado: [
+            { caminhoOrigem: '$.code.coding[0].code', caminhoDestino: 'codigoExame', tipoConversao: 'DIRETA', parametroConversao: null, obrigatorio: true },
+            { caminhoOrigem: '$.status', caminhoDestino: 'situacao', tipoConversao: 'DIRETA', parametroConversao: null, obrigatorio: true },
+            {
+              caminhoOrigem: '$.valueQuantity.value',
+              caminhoDestino: 'resultado',
+              tipoConversao: 'EXPRESSAO',
+              parametroConversao: "($exists($valor) and $valor != null) ? $replace($string($valor), '.', ',') : null",
+              obrigatorio: false,
+            },
+          ],
+        },
+      ],
+      dominios: [],
+    },
+  },
+  {
+    titulo: 'Exemplo JSON · condicaoObrigatoriedade',
+    descricao: 'Exige valueQuantity.value apenas quando situacao = \'LIBERADO\'. Só atua quando obrigatorio é true.',
+    config: {
+      mapeamentos: [
+        {
+          recurso: 'Observation',
+          toFHIR: [
+            { caminhoDestino: 'resourceType', tipoConversao: 'CONSTANTE', parametroConversao: 'Observation', obrigatorio: true },
+            { caminhoDestino: 'status', tipoConversao: 'CONSTANTE', parametroConversao: 'final', obrigatorio: true },
+            { caminhoDestino: 'code.coding[0].system', tipoConversao: 'CONSTANTE', parametroConversao: 'http://loinc.org', obrigatorio: true },
+            { caminhoOrigem: '$.codigoExame', caminhoDestino: 'code.coding[0].code', tipoConversao: 'DIRETA', parametroConversao: null, obrigatorio: true },
+            {
+              caminhoOrigem: '$.resultado',
+              caminhoDestino: 'valueQuantity.value',
+              tipoConversao: 'TRANSFORMACAO',
+              parametroConversao: 'para_decimal',
+              obrigatorio: true,
+              condicaoObrigatoriedade: "situacao = 'LIBERADO'",
+            },
+          ],
+          toLegado: [],
+        },
+      ],
+      dominios: [],
+    },
+  },
+] as const;
+
+export const TABELA_ERROS_GUIA = [
+  ['CAMPO_OBRIGATORIO', 'Campo de origem ausente, null ou texto vazio/só com espaços com obrigatorio: true (ou condição verdadeira).', 'Envie o valor na entrada, torne a regra opcional (obrigatorio: false) ou ajuste condicaoObrigatoriedade.'],
+  ['CODIGO_SEM_EQUIVALENCIA', 'Valor informado não existe na tabela de domínio (a busca diferencia maiúsculas e minúsculas).', 'Cadastre a equivalência na aba Domínios ou corrija a grafia do código na entrada.'],
+  ['VALOR_INVALIDO', 'Dado incompatível com a regra (ex.: data/hora inexistente ou ambígua no fuso, texto não numérico em para_decimal, condição que não retorna booleano).', 'Corrija o payload de entrada ou ajuste a expressão para retornar true/false.'],
+  ['CONFIGURACAO_INVALIDA', 'Erro na regra ou tabela (ex.: formatar_data com y sem era G, fuso IANA inválido, zonaDestino= sem fuso na entrada, JSONata inválido, tabela inversa ambígua).', 'Revise a sintaxe da função/fórmula, o fuso IANA e os pares da tabela de domínio.'],
+  ['DESTINO_CONFLITANTE', 'Duas regras gravam no mesmo caminho de destino ou um caminho pai conflita com um filho (ex.: paciente e paciente.nome).', 'Mantenha apenas uma regra por caminhoDestino e evite misturar objeto pai com subcampos.'],
 ] as const;
