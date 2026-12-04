@@ -78,10 +78,14 @@ public class GlobalExceptionHandler {
         String tipo = switch (motivo) {
             case SEM_CONFIG_ATIVA -> "processing";
             case BANCO_INDISPONIVEL -> "transient";
+            case CONFIG_ATIVA_INVALIDA -> "exception";
         };
+        HttpStatus status = motivo == ConfiguracaoConversaoIndisponivelException.Motivo.CONFIG_ATIVA_INVALIDA
+                ? HttpStatus.INTERNAL_SERVER_ERROR
+                : HttpStatus.SERVICE_UNAVAILABLE;
         OperationOutcomeDto outcome = OperationOutcomeDto.of(
                 "error", tipo, "[" + motivo + "] " + ex.getMessage(), null);
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(outcome);
+        return ResponseEntity.status(status).body(outcome);
     }
 
     @ExceptionHandler(InvalidClinicalOutputException.class)

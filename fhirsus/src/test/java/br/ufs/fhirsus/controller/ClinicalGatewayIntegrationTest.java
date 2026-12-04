@@ -2,30 +2,36 @@ package br.ufs.fhirsus.controller;
 
 import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabLegacyClient;
+import br.ufs.fhirsus.config.domain.ConfigSintaxeException;
 import br.ufs.fhirsus.config.service.ConfigService;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
 import br.ufs.fhirsus.exception.LabTimeoutException;
 import br.ufs.fhirsus.exception.LabUnavailableException;
 import br.ufs.fhirsus.map.SentidoConversao;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
+import jakarta.persistence.PersistenceException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.InputStream;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
@@ -74,15 +80,42 @@ class ClinicalGatewayIntegrationTest {
         verificarFluxoValidoComConfiguracaoAtiva();
     }
 
-    @Test
-    void deveRejeitarPedidoComBancoIndisponivelERecuperarNaProximaRequisicao() throws Exception {
+    @ParameterizedTest
+    @MethodSource("falhasPersistenciaConfiguracao")
+    void deveRejeitarPedidoComBancoIndisponivelERecuperarNaProximaRequisicao(RuntimeException falhaBanco) throws Exception {
         when(configService.ativaComoModelo())
-                .thenThrow(new DataAccessResourceFailureException("detalhe interno da conexão"))
+                .thenThrow(falhaBanco)
                 .thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
 
         var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 503, "transient")
                 .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[BANCO_INDISPONIVEL]")))
                 .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("detalhe interno"))))
+                .andReturn().getResponse();
+        assertTrue(validador.validar(resposta.getContentAsString(), "OperationOutcome").isSuccessful());
+        verifyNoInteractions(labClient);
+
+        verificarFluxoValidoComConfiguracaoAtiva();
+    }
+
+    private static Stream<RuntimeException> falhasPersistenciaConfiguracao() {
+        return Stream.of(
+                new DataAccessResourceFailureException("detalhe interno da conexão"),
+                new QueryTimeoutException("detalhe interno timeout SQL"),
+                new CannotCreateTransactionException("detalhe interno de transação"),
+                new PersistenceException("detalhe interno JPA")
+        );
+    }
+
+    @Test
+    void deveRejeitarPedidoComConfiguracaoAtivaCorrompidaSemVazarDetalhesERecuperarAposCorrecao() throws Exception {
+        when(configService.ativaComoModelo())
+                .thenThrow(new ConfigSintaxeException("Erro de JSON: detalhe interno do banco corrompido", null))
+                .thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
+
+        var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 500, "exception")
+                .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[CONFIG_ATIVA_INVALIDA]")))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("detalhe interno"))))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("Erro de JSON"))))
                 .andReturn().getResponse();
         assertTrue(validador.validar(resposta.getContentAsString(), "OperationOutcome").isSuccessful());
         verifyNoInteractions(labClient);
