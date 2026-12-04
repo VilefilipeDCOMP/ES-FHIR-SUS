@@ -72,6 +72,28 @@ class ConfigControllerTest {
                 .andExpect(jsonPath("$.ativa").value(true));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/config/validar", "/api/config", "/api/config/testar"})
+    void retorna422ComOLocalDoCaminhoFhirInexistente(String rota) throws Exception {
+        var config = """
+            {"mapeamentos":[{"recurso":"Observation","toFHIR":[
+              {"caminhoOrigem":"$.resultado","caminhoDestino":"valueQuantity.valorInexistente",
+               "tipoConversao":"DIRETA","obrigatorio":true}]}]}
+            """;
+        String corpo = rota.endsWith("/testar")
+                ? """
+                    {"config":%s,"recurso":"Observation","sentido":"LEGADO_PARA_FHIR","exemploJson":{"resultado":42}}
+                    """.formatted(config)
+                : config;
+
+        mvc.perform(post(rota).contentType("application/json").content(corpo))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.erro").value("CONFIG_INVALIDA"))
+                .andExpect(jsonPath("$.detalhes.length()").value(1))
+                .andExpect(jsonPath("$.detalhes[0].caminho").value("mapeamentos[0].toFHIR[0].caminhoDestino"));
+        assertEquals(0, configRepo.count());
+    }
+
     @Test
     void rejeitaTransformacaoEExpressaoInvalidasCom422PreservandoConfigAtiva() throws Exception {
         mvc.perform(post("/api/config").contentType("application/json").content(Fixtures.ler("mapeamento-mvp-sintetico.json")))
