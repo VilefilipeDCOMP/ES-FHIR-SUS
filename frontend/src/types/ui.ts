@@ -65,6 +65,15 @@ export interface RegistroAuditoriaConfig {
   responsavel: string;
 }
 
+export interface RegistroAuditoriaTransmissao {
+  id: string;
+  ocorridoEm: string;
+  versaoConfiguracao: number | null;
+  statusHttp: number | null;
+  etapaFalha: string | null;
+  codigoFalha: string | null;
+}
+
 export interface ResumoUsuario {
   id: number;
   login: string;

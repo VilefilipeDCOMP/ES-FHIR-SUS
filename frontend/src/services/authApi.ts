@@ -4,6 +4,7 @@ import type {
   IdentidadeUsuario,
   PapelUsuario,
   RegistroAuditoriaConfig,
+  RegistroAuditoriaTransmissao,
   ResumoUsuario,
 } from '../types/ui';
 
@@ -234,6 +235,7 @@ export interface AuthGateway {
   restaurarSessao(): Promise<IdentidadeUsuario | null>;
   sair(): void;
   consultarAuditoria(): Promise<RegistroAuditoriaConfig[]>;
+  consultarTransmissoes(): Promise<RegistroAuditoriaTransmissao[]>;
   listarUsuarios(): Promise<ResumoUsuario[]>;
   cadastrarUsuario(dados: CadastroUsuarioPayload): Promise<ResumoUsuario>;
   desativarUsuario(id: number): Promise<ResumoUsuario>;
@@ -392,6 +394,33 @@ export const httpAuthApi: AuthGateway = {
       versaoAtual: typeof item.versaoAtual === 'number' ? item.versaoAtual : 0,
       versaoAnterior: typeof item.versaoAnterior === 'number' ? item.versaoAnterior : null,
       responsavel: typeof item.responsavel === 'string' ? item.responsavel : '',
+    }));
+  },
+
+  async consultarTransmissoes(): Promise<RegistroAuditoriaTransmissao[]> {
+    const body = await executarRequisicaoAuth('/auditoria/transmissoes', {
+      mensagemFalhaPadrao: 'Falha ao consultar auditoria de transmissões',
+    });
+
+    if (!ehObjetoPlano(body) || !Array.isArray(body.content)) {
+      throw new Error('Resposta de /api/auditoria/transmissoes fora do contrato esperado.');
+    }
+
+    return body.content.filter(ehObjetoPlano).map((item) => ({
+      id: typeof item.id === 'string' ? item.id : '',
+      ocorridoEm: typeof item.ocorridoEm === 'string' ? item.ocorridoEm : '',
+      versaoConfiguracao:
+        typeof item.versaoConfiguracao === 'number' && Number.isFinite(item.versaoConfiguracao)
+          ? item.versaoConfiguracao
+          : null,
+      statusHttp:
+        typeof item.statusHttp === 'number' && Number.isFinite(item.statusHttp)
+          ? item.statusHttp
+          : null,
+      etapaFalha:
+        typeof item.etapaFalha === 'string' && item.etapaFalha.trim() ? item.etapaFalha : null,
+      codigoFalha:
+        typeof item.codigoFalha === 'string' && item.codigoFalha.trim() ? item.codigoFalha : null,
     }));
   },
 
