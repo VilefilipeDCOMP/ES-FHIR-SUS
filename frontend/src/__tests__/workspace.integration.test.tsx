@@ -11,7 +11,7 @@ import { CONFIG_INICIAL_SINTETICA, EXEMPLOS_SINTETICOS } from '../data/synthetic
 import { FHIR_CATALOG } from '../data/fhirCatalog';
 import { useMappingWorkspace } from '../hooks/useMappingWorkspace';
 import { httpMappingApi } from '../services/httpMappingApi';
-import { mappingGateway } from '../services/mappingGateway';
+import { mappingGateway, SemConfigAtivaError } from '../services/mappingGateway';
 import { criarMockMappingApi } from '../services/mockMappingApi';
 import { MAPEAMENTO_BASICO_TESTE } from '../test/mapeamentoBasico';
 import type { MapeamentoConfig } from '../types/domain';
@@ -1084,5 +1084,37 @@ describe('Integração de Workspace (App.tsx)', () => {
         erro: expect.stringContaining('condição de obrigatoriedade'),
       });
     });
+  });
+
+  it('inicia sincronizado e preserva o modelo sintético ao descartar quando a API retorna 404 SEM_CONFIG_ATIVA', async () => {
+    vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockRejectedValueOnce(
+      new SemConfigAtivaError()
+    );
+
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+    expect(screen.queryByText('Rascunho (alterações não salvas)')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Descartar' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Traduzir código por tabela.*status/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conexão' }));
+
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Descartar' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Descartar' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(
+      CONFIG_INICIAL_SINTETICA
+    );
   });
 });

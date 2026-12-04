@@ -192,11 +192,19 @@ export function useMappingWorkspace(
     };
   }, [gateway]);
 
+  const baselineConfig = useMemo(
+    () =>
+      estadoConexao === 'SINCRONIZADO'
+        ? activeConfig
+        : serializarConfigParaContrato(CONFIG_INICIAL_SINTETICA),
+    [activeConfig, estadoConexao]
+  );
+
   const isDirty = useMemo(
     () =>
-      JSON.stringify(serializarConfigParaContrato(activeConfig)) !==
+      JSON.stringify(serializarConfigParaContrato(baselineConfig)) !==
       JSON.stringify(serializarConfigParaContrato(draftConfig)),
-    [activeConfig, draftConfig]
+    [baselineConfig, draftConfig]
   );
 
   const registrarMoldeLegado = useCallback(
@@ -295,12 +303,12 @@ export function useMappingWorkspace(
 
   const confirmarTrocaDescartandoRascunho = useCallback(() => {
     if (!recursoPendenteTroca) return;
-    setDraftConfig(structuredClone(activeConfig));
+    setDraftConfig(structuredClone(baselineConfig));
     setOrdemLegadoPorContexto({});
     setRecursoAtual(recursoPendenteTroca);
     setRecursoPendenteTroca(null);
     setResultadoOperacao(null);
-  }, [activeConfig, recursoPendenteTroca]);
+  }, [baselineConfig, recursoPendenteTroca]);
 
   const cancelarTrocaRecurso = useCallback(() => {
     setRecursoPendenteTroca(null);
@@ -585,10 +593,10 @@ export function useMappingWorkspace(
   );
 
   const descartarRascunho = useCallback(() => {
-    setDraftConfig(structuredClone(activeConfig));
+    setDraftConfig(structuredClone(baselineConfig));
     setOrdemLegadoPorContexto({});
     setResultadoOperacao(null);
-  }, [activeConfig]);
+  }, [baselineConfig]);
 
   const importarEAtivarConfiguracao = useCallback(
     async (configImportada: MapeamentoConfig) => {
