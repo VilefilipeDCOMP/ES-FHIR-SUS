@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { validarMapeamentoPorSentido } from '../utils/validarMapeamentoPorSentido';
+import { FHIR_CATALOG } from '../data/fhirCatalog';
+import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
+import {
+  avaliarPendenciasRecurso,
+  serializarRegraParaContrato,
+} from '../utils/mappingValidation';
+import {
+  validarMapeamentoPorSentido,
+  validarParametroTransformacao,
+} from '../utils/validarMapeamentoPorSentido';
 
 type Mapeamento = Parameters<typeof validarMapeamentoPorSentido>[0];
 type Regra = Mapeamento['toFHIR'][number];
@@ -69,7 +78,7 @@ describe('Validação do progresso por sentido', () => {
         { ...direta, caminhoDestino: 'cond', condicaoObrigatoriedade: '($raiz.a =)' },
         { ...direta, tipoConversao: 'DOMINIO', caminhoDestino: 'inexistente', parametroConversao: 'ausente' },
         { ...direta, tipoConversao: 'DOMINIO', caminhoDestino: 'presente', parametroConversao: 'codigos' },
-        { ...direta, tipoConversao: 'TRANSFORMACAO', caminhoDestino: 'data', parametroConversao: 'data_para_iso' },
+        { ...direta, tipoConversao: 'TRANSFORMACAO', caminhoDestino: 'data', parametroConversao: 'formatar_data(dd/MM/uuuu, uuuu-MM-dd)' },
         { ...direta, tipoConversao: 'EXPRESSAO', caminhoDestino: 'apenas_compilar', parametroConversao: '$error("não executar")' },
       ],
     };
@@ -91,5 +100,161 @@ describe('Validação do progresso por sentido', () => {
       texto: 'Nenhuma regra configurada', percentual: 0, totalErros: 0, totalAvisos: 0, erros: [], avisos: [],
     });
     expect(validarMapeamentoPorSentido(mapeamento, 'toFHIR', [], [])).toMatchObject({ percentual: 100, totalErros: 0 });
+  });
+
+  it.each([
+    'apenas_numeros',
+    ' apenas_numeros ',
+    'para_decimal',
+    'formatar_data(uuuu-MM-dd, dd/MM/uuuu)',
+    'formatar_data(dd/MM/yyyy G, uuuu-MM-dd)',
+    'formatar_data(FHIR_DATE_TIME, uuuuMMdd HHmmss, zonaDestino=America/Fortaleza)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)',
+  ])('aceita transformação válida do catálogo: %s', (parametro) => {
+    expect(validarParametroTransformacao(parametro)).toBeNull();
+  });
+
+  it.each([
+    '',
+    '   ',
+    'data_para_iso',
+    'formatar_data(uuuuMMdd)',
+    'formatar_data(uuuuMMdd, #)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Inexistente)',
+    'formatar_data(uuuuMMdd, FHIR_DATE_TIME)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME)',
+    'formatar_data(uuuuMMdd HHmmss, uuuu-MM-dd HH:mm:ss, zonaDestino=UTC)',
+    'formatar_data(dd/MM/yyyy, uuuu-MM-dd)',
+    'formatar_data(uuuu-MM-dd, dd/MM/yyyy)',
+    'formatar_data(uuuuMMdd, dd/MM/uuuu, UTC)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=UTC, zonaOrigem=America/Fortaleza)',
+  ])('rejeita transformação inválida ou incompatível: %s', (parametro) => {
+    expect(validarParametroTransformacao(parametro)).not.toBeNull();
+  });
+
+  it('valida TRANSFORMACAO, EXPRESSAO e condicaoObrigatoriedade no schema, pendências e serialização', () => {
+    const mapeamentoInvalido: Mapeamento = {
+      recurso: 'Patient',
+      toFHIR: [
+        {
+          ...direta,
+          tipoConversao: 'TRANSFORMACAO',
+          caminhoDestino: 'birthDate',
+          parametroConversao: 'formatar_data(dd/MM/yyyy, uuuu-MM-dd)',
+        },
+      ],
+      toLegado: [],
+    };
+    const resumoSentido = validarMapeamentoPorSentido(mapeamentoInvalido, 'toFHIR', [], []);
+    expect(resumoSentido.erros).toContainEqual(
+      expect.objectContaining({
+        local: 'Patient.toFHIR[0].parametroConversao',
+        severidade: 'ERRO',
+      })
+    );
+
+    const configInvalida = {
+      mapeamentos: [
+        {
+          recurso: 'Observation' as const,
+          toLegado: [
+            {
+              caminhoOrigem: '$',
+              caminhoDestino: 'resultado',
+              tipoConversao: 'EXPRESSAO' as const,
+              parametroConversao: '($valor +',
+              obrigatorio: true,
+              condicaoObrigatoriedade: '(',
+            },
+          ],
+          toFHIR: [
+            {
+              caminhoOrigem: '$.data',
+              caminhoDestino: 'effectiveDateTime',
+              tipoConversao: 'TRANSFORMACAO' as const,
+              parametroConversao: 'formatar_data(uuuuMMdd, FHIR_DATE_TIME)',
+              obrigatorio: false,
+            },
+          ],
+        },
+      ],
+      dominios: [],
+    };
+
+    const schemaInvalido = validarConfiguracaoDesconhecida(configInvalida, FHIR_CATALOG);
+    expect(schemaInvalido.ok).toBe(false);
+    expect(schemaInvalido.erros.map((e) => e.local)).toEqual(
+      expect.arrayContaining([
+        'mapeamentos[0].toLegado[0].parametroConversao',
+        'mapeamentos[0].toLegado[0].condicaoObrigatoriedade',
+        'mapeamentos[0].toFHIR[0].parametroConversao',
+      ])
+    );
+
+    const pendenciasLegado = avaliarPendenciasRecurso(configInvalida, 'Observation', 'FHIR_PARA_LEGADO');
+    expect(pendenciasLegado.errosUx).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          local: 'mapeamentos[0].toLegado[0].parametroConversao',
+          alvo: expect.objectContaining({ recurso: 'Observation', sentido: 'FHIR_PARA_LEGADO', indiceRegra: 0 }),
+        }),
+        expect.objectContaining({
+          local: 'mapeamentos[0].toLegado[0].condicaoObrigatoriedade',
+          alvo: expect.objectContaining({ recurso: 'Observation', sentido: 'FHIR_PARA_LEGADO', indiceRegra: 0 }),
+        }),
+      ])
+    );
+
+    const serializada = serializarRegraParaContrato({
+      tipoConversao: 'TRANSFORMACAO',
+      caminhoOrigem: ' $.data ',
+      caminhoDestino: ' effectiveDateTime ',
+      parametroConversao: '  formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza)  ',
+      obrigatorio: true,
+      condicaoObrigatoriedade: '   ',
+    });
+    expect(serializada).toEqual({
+      tipoConversao: 'TRANSFORMACAO',
+      caminhoOrigem: '$.data',
+      caminhoDestino: 'effectiveDateTime',
+      parametroConversao: 'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza)',
+      obrigatorio: true,
+    });
+    expect('condicaoObrigatoriedade' in serializada).toBe(false);
+
+    const schemaValido = validarConfiguracaoDesconhecida({
+      mapeamentos: [
+        {
+          recurso: 'Patient',
+          toLegado: [],
+          toFHIR: [
+            {
+              caminhoOrigem: '$.nasc',
+              caminhoDestino: 'birthDate',
+              tipoConversao: 'TRANSFORMACAO',
+              parametroConversao: '  formatar_data(dd/MM/uuuu, uuuu-MM-dd) ',
+              obrigatorio: false,
+              condicaoObrigatoriedade: '  $exists($raiz.nasc) ',
+            },
+            {
+              caminhoOrigem: '$.nome',
+              caminhoDestino: 'name[0].text',
+              tipoConversao: 'DIRETA',
+              parametroConversao: null,
+              obrigatorio: true,
+              condicaoObrigatoriedade: null,
+            },
+          ],
+        },
+      ],
+      dominios: [],
+    });
+    expect(schemaValido.ok).toBe(true);
+    expect(schemaValido.config?.mapeamentos[0]?.toFHIR[0]).toMatchObject({
+      parametroConversao: 'formatar_data(dd/MM/uuuu, uuuu-MM-dd)',
+      condicaoObrigatoriedade: '$exists($raiz.nasc)',
+    });
+    expect('condicaoObrigatoriedade' in schemaValido.config!.mapeamentos[0]!.toFHIR[1]!).toBe(false);
   });
 });

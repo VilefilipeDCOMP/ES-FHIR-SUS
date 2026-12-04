@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fixtureMvp from '../../../fhirsus/src/main/resources/mapeamento-mvp-sintetico.json?raw';
@@ -8,6 +8,8 @@ import {
 } from '../data/mappingGuideObservation';
 import { MappingCanvas } from '../components/mapping/MappingCanvas';
 import { CONFIG_INICIAL_SINTETICA, EXEMPLOS_SINTETICOS } from '../data/syntheticExamples';
+import { FHIR_CATALOG } from '../data/fhirCatalog';
+import { useMappingWorkspace } from '../hooks/useMappingWorkspace';
 import { httpMappingApi } from '../services/httpMappingApi';
 import { mappingGateway } from '../services/mappingGateway';
 import { criarMockMappingApi } from '../services/mockMappingApi';
@@ -828,7 +830,7 @@ describe('Integração de Workspace (App.tsx)', () => {
     ).toBeInTheDocument();
     fireEvent.click(cardFalha.getByRole('button', { name: 'Abrir regra' }));
     expect(
-      within(screen.getByRole('complementary', { name: 'Regra avançada' })).getByText(
+      within(screen.getByRole('complementary', { name: 'Regras de transformação' })).getByText(
         /apenas_numeros/
       )
     ).toBeInTheDocument();
@@ -841,5 +843,246 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(
       configAtivaInicial
     );
+  });
+
+  it('edita TRANSFORMACAO, EXPRESSAO, condicaoObrigatoriedade e regra básica, reimporta/salva e preserva rascunho e versão ativa em erro', async () => {
+    const configAtivaInicial = structuredClone(MAPEAMENTO_BASICO_TESTE);
+    const mock = criarMockMappingApi(configAtivaInicial);
+    vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockImplementation(() => mock.buscarConfiguracaoAtiva());
+    const salvar = vi.spyOn(mappingGateway, 'salvarConfiguracao').mockImplementation((cfg) => mock.salvarConfiguracao(cfg));
+
+    const { container } = render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    // 1. Importa fixture MVP para o rascunho
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
+    const arquivoMvp = new File([fixtureMvp], 'mapeamento-mvp-sintetico.json', { type: 'application/json' });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [arquivoMvp] } });
+    await screen.findByText(/Configuração carregada no rascunho/);
+
+    // 2. Edita TRANSFORMACAO em Patient.toFHIR (birthDate)
+    fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Patient' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Converter ou formatar valor.*birthDate/i }));
+
+    let drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.getByRole('radio', { name: 'Converter ou formatar valor' })).toBeChecked();
+    expect(drawer.queryByLabelText(/Aplicar inversa automaticamente/i)).not.toBeInTheDocument();
+
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Parâmetro da transformação' }), {
+      target: { value: 'formatar_data(dd/MM/yyyy, uuuu-MM-dd)' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawer.getByRole('alert')).toHaveTextContent(/uuuu/i);
+
+    fireEvent.change(drawer.getByRole('combobox', { name: 'Função do catálogo' }), {
+      target: { value: 'para_decimal' },
+    });
+    expect(drawer.getByRole('textbox', { name: 'Parâmetro da transformação' })).toHaveValue('para_decimal');
+    fireEvent.change(drawer.getByRole('combobox', { name: 'Função do catálogo' }), {
+      target: { value: 'formatar_data' },
+    });
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Parâmetro da transformação' }), {
+      target: { value: 'formatar_data(uuuuMMdd, uuuu-MM-dd)' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(screen.queryByRole('complementary', { name: 'Regras de transformação' })).not.toBeInTheDocument();
+
+    // 3. Edita EXPRESSAO em ServiceRequest.toLegado (numeroPedido) permitindo caminhoOrigem = "$"
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'ServiceRequest' } });
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    fireEvent.click(screen.getByRole('button', { name: /Aplicar fórmula JSONata.*numeroPedido/i }));
+
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.getByRole('radio', { name: 'Aplicar fórmula JSONata' })).toBeChecked();
+    const campoExpressao = drawer.getByRole('textbox', { name: 'Expressão JSONata' });
+    expect(campoExpressao.tagName).toBe('TEXTAREA');
+
+    fireEvent.change(campoExpressao, { target: { value: '($raiz.identifier[' } });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(drawer.getByRole('alert')).toHaveTextContent(/JSONata válida/i);
+
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Caminho de origem' }), { target: { value: '$' } });
+    fireEvent.change(campoExpressao, { target: { value: '$raiz.identifier[0].value' } });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(screen.queryByRole('complementary', { name: 'Regras de transformação' })).not.toBeInTheDocument();
+
+    // 4. Edita condicaoObrigatoriedade e regra básica em Observation
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Observation' } });
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*unidade/i }));
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.getByLabelText(/Aplicar inversa automaticamente/i)).toBeInTheDocument();
+
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Condição de obrigatoriedade' }), {
+      target: { value: "status = 'final'" },
+    });
+    expect(drawer.getByRole('note')).toHaveTextContent(/ignora a condição de obrigatoriedade/i);
+    expect(drawer.queryByLabelText(/Aplicar inversa automaticamente/i)).not.toBeInTheDocument();
+
+    // Limpa em branco -> remove condição ao aplicar e reexibe inversa
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Condição de obrigatoriedade' }), {
+      target: { value: '   ' },
+    });
+    expect(drawer.getByLabelText(/Aplicar inversa automaticamente/i)).toBeInTheDocument();
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+
+    // Reabre, marca obrigatório + condição trimada e aplica
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*unidade/i }));
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.click(drawer.getByRole('checkbox', { name: 'Campo obrigatório na conversão' }));
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Condição de obrigatoriedade' }), {
+      target: { value: "  status = 'final'  " },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+
+    // Edita regra básica em Observation.toFHIR (valueQuantity.unit)
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Caminho de origem' }), {
+      target: { value: '$.unidadeMedida' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+
+    // 5. Exporta pela prévia, descarta, reimporta e salva preservando todas as edições
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const jsonExportado = screen.getByText(/"mapeamentos":/).textContent!;
+    const configEditada = JSON.parse(jsonExportado) as MapeamentoConfig;
+
+    const regraNascimento = configEditada.mapeamentos
+      .find((m) => m.recurso === 'Patient')?.toFHIR
+      .find((r) => r.caminhoDestino === 'birthDate');
+    expect(regraNascimento).toMatchObject({
+      tipoConversao: 'TRANSFORMACAO',
+      parametroConversao: 'formatar_data(uuuuMMdd, uuuu-MM-dd)',
+    });
+
+    const regraPedido = configEditada.mapeamentos
+      .find((m) => m.recurso === 'ServiceRequest')?.toLegado
+      .find((r) => r.caminhoDestino === 'numeroPedido');
+    expect(regraPedido).toMatchObject({
+      caminhoOrigem: '$',
+      tipoConversao: 'EXPRESSAO',
+      parametroConversao: '$raiz.identifier[0].value',
+    });
+
+    const regraUnidadeLegado = configEditada.mapeamentos
+      .find((m) => m.recurso === 'Observation')?.toLegado
+      .find((r) => r.caminhoDestino === 'unidade');
+    expect(regraUnidadeLegado).toMatchObject({
+      obrigatorio: true,
+      condicaoObrigatoriedade: "status = 'final'",
+    });
+
+    const regraUnidadeFhir = configEditada.mapeamentos
+      .find((m) => m.recurso === 'Observation')?.toFHIR
+      .find((r) => r.caminhoDestino === 'valueQuantity.unit');
+    expect(regraUnidadeFhir?.caminhoOrigem).toBe('$.unidadeMedida');
+    expect('condicaoObrigatoriedade' in regraUnidadeFhir!).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
+    const arquivoExportado = new File([jsonExportado], 'mapeamento-config.json', { type: 'application/json' });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [arquivoExportado] } });
+    await screen.findByText(/Configuração carregada no rascunho/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    await screen.findByText(/Configuração salva no armazenamento local/i);
+    expect(salvar).toHaveBeenCalledWith(configEditada);
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+
+    // 6. Erro de importação inválida preserva rascunho editado e versão ativa salva
+    fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Observation' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
+    drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Caminho de origem' }), {
+      target: { value: '$.unidadeRascunho' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    const configInvalida = structuredClone(configEditada);
+    configInvalida.mapeamentos
+      .find((m) => m.recurso === 'Patient')!.toFHIR
+      .find((r) => r.caminhoDestino === 'birthDate')!.parametroConversao = 'formatar_data(dd/MM/yyyy, uuuu-MM-dd)';
+    configInvalida.mapeamentos
+      .find((m) => m.recurso === 'Observation')!.toLegado
+      .find((r) => r.caminhoDestino === 'unidade')!.condicaoObrigatoriedade = '(';
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Importar e Ativar (UC-04)' }));
+    const arquivoInvalido = new File([JSON.stringify(configInvalida)], 'invalida.json', { type: 'application/json' });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [arquivoInvalido] } });
+
+    expect(await screen.findByText(/Importação rejeitada/i)).toBeInTheDocument();
+    const alertaImportacao = within(screen.getByRole('status'));
+    expect(alertaImportacao.getByText(/parametroConversao/i)).toBeInTheDocument();
+    expect(alertaImportacao.getByText(/condicaoObrigatoriedade/i)).toBeInTheDocument();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+    expect(screen.getByText(/"mapeamentos":/).textContent).toContain('"$.unidadeRascunho"');
+    expect(await mock.buscarConfiguracaoAtiva()).toEqual(configEditada);
+  });
+
+  it('bloqueia inversão automática para TRANSFORMACAO, EXPRESSAO e regras com condicaoObrigatoriedade no hook', async () => {
+    const mock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const { result } = renderHook(() => useMappingWorkspace(mock, FHIR_CATALOG));
+    await waitFor(() => expect(result.current.carregando).toBe(false));
+
+    act(() => {
+      expect(
+        result.current.salvarRegraNoRascunho({
+          regra: {
+            tipoConversao: 'TRANSFORMACAO',
+            caminhoOrigem: '$.nasc',
+            caminhoDestino: 'birthDate',
+            parametroConversao: 'formatar_data(dd/MM/uuuu, uuuu-MM-dd)',
+            obrigatorio: false,
+          },
+          aplicarInversa: true,
+        })
+      ).toEqual({
+        ok: false,
+        erro: expect.stringContaining('TRANSFORMACAO'),
+      });
+
+      expect(
+        result.current.salvarRegraNoRascunho({
+          regra: {
+            tipoConversao: 'EXPRESSAO',
+            caminhoOrigem: '$',
+            caminhoDestino: 'numeroPedido',
+            parametroConversao: '$raiz.id',
+            obrigatorio: true,
+          },
+          aplicarInversa: true,
+        })
+      ).toEqual({
+        ok: false,
+        erro: expect.stringContaining('EXPRESSAO'),
+      });
+
+      expect(
+        result.current.salvarRegraNoRascunho({
+          regra: {
+            tipoConversao: 'DIRETA',
+            caminhoOrigem: '$.status',
+            caminhoDestino: 'situacao',
+            parametroConversao: null,
+            obrigatorio: true,
+            condicaoObrigatoriedade: "status = 'final'",
+          },
+          aplicarInversa: true,
+        })
+      ).toEqual({
+        ok: false,
+        erro: expect.stringContaining('condição de obrigatoriedade'),
+      });
+    });
   });
 });
