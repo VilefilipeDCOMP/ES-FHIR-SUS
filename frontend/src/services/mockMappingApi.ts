@@ -288,7 +288,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
         if (temConversaoAvancada(regra) || regra.condicaoObrigatoriedade) {
           erros.push({
             local: localRegra,
-            motivo: 'O teste desta regra requer o motor Java. A simulação local executa apenas regras básicas sem condição.',
+            motivo: 'O teste desta regra requer o motor de conversão conectado. A prévia local executa apenas regras básicas sem condição.',
             severidade: 'ERRO',
             alvo: { recurso, sentido, indiceRegra: idx, caminhoDestino: regra.caminhoDestino },
           });
@@ -374,9 +374,33 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
           return;
         }
 
-        const traduzido = Object.prototype.hasOwnProperty.call(dom.equivalencia, bruto)
+        let traduzido = Object.prototype.hasOwnProperty.call(dom.equivalencia, bruto)
           ? dom.equivalencia[bruto]
           : undefined;
+
+        if (traduzido === undefined) {
+          const correspondenciasReversas = Object.entries(dom.equivalencia).filter(
+            ([, destino]) => destino === bruto
+          );
+          if (correspondenciasReversas.length > 1) {
+            erros.push({
+              local: `${localRegra} (${regra.caminhoOrigem} -> ${regra.caminhoDestino})`,
+              motivo: `O código "${bruto}" possui equivalência reversa ambígua na tabela "${dom.nome}" (CONFIGURACAO_INVALIDA).`,
+              severidade: 'ERRO',
+              alvo: {
+                recurso,
+                sentido,
+                indiceRegra: idx,
+                caminhoDestino: regra.caminhoDestino,
+                nomeDominio: dom.nome,
+              },
+            });
+            return;
+          }
+          if (correspondenciasReversas.length === 1) {
+            traduzido = correspondenciasReversas[0]![0];
+          }
+        }
 
         if (traduzido === undefined) {
           erros.push({
