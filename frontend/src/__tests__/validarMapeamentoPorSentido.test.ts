@@ -111,6 +111,11 @@ describe('Validação do progresso por sentido', () => {
     'formatar_data(FHIR_DATE_TIME, uuuuMMdd HHmmss, zonaDestino=America/Fortaleza)',
     'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza)',
     'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=UTC-03:00)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=GMT-03:00, zonaDestino=UT)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, UT+03:30)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=UTC-3, zonaDestino=GMT+0)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=-03:00, zonaDestino=UTC+18:00:00)',
   ])('aceita transformação válida do catálogo: %s', (parametro) => {
     expect(validarParametroTransformacao(parametro)).toBeNull();
   });
@@ -122,6 +127,11 @@ describe('Validação do progresso por sentido', () => {
     'formatar_data(uuuuMMdd)',
     'formatar_data(uuuuMMdd, #)',
     'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Inexistente)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=UTC+18:00:01)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=UTC+3:00)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=UTC+Z)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=utc-03:00)',
+    'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=+03:3015)',
     'formatar_data(uuuuMMdd, FHIR_DATE_TIME)',
     'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME)',
     'formatar_data(uuuuMMdd HHmmss, uuuu-MM-dd HH:mm:ss, zonaDestino=UTC)',
@@ -238,6 +248,13 @@ describe('Validação do progresso por sentido', () => {
               condicaoObrigatoriedade: '  $exists($raiz.nasc) ',
             },
             {
+              caminhoOrigem: '$.criadoEm',
+              caminhoDestino: 'meta.lastUpdated',
+              tipoConversao: 'TRANSFORMACAO',
+              parametroConversao: 'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=UTC-03:00)',
+              obrigatorio: false,
+            },
+            {
               caminhoOrigem: '$.nome',
               caminhoDestino: 'name[0].text',
               tipoConversao: 'DIRETA',
@@ -255,6 +272,9 @@ describe('Validação do progresso por sentido', () => {
       parametroConversao: 'formatar_data(dd/MM/uuuu, uuuu-MM-dd)',
       condicaoObrigatoriedade: '$exists($raiz.nasc)',
     });
-    expect('condicaoObrigatoriedade' in schemaValido.config!.mapeamentos[0]!.toFHIR[1]!).toBe(false);
+    expect(schemaValido.config?.mapeamentos[0]?.toFHIR[1]).toMatchObject({
+      parametroConversao: 'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=UTC-03:00)',
+    });
+    expect('condicaoObrigatoriedade' in schemaValido.config!.mapeamentos[0]!.toFHIR[2]!).toBe(false);
   });
 });

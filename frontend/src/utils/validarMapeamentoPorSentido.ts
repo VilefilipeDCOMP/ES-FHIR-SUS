@@ -36,7 +36,9 @@ const FHIR_DATE_TIME = 'FHIR_DATE_TIME';
 const CHAMADA_FORMATAR_DATA = /^formatar_data\((.*)\)$/;
 const ARGUMENTO_FORMATAR_DATA = /\s*(?:"((?:[^"]|"")*)"|([^",()]+?))\s*(,|$)/y;
 const LETRAS_PADRAO_DATA = new Set('GyYuQqMLwWdDFEcahKkHmsSAnNVzOXxZpB');
-const OFFSET_ZONA = /^(Z|[+-](?:0\d|1[0-7])(?::?[0-5]\d(?::?[0-5]\d)?)?|[+-]18(?::?00(?::?00)?)?)$/;
+const OFFSET_NUMERICO_ZONA =
+  '(?:[+-](?:\\d|(?:0\\d|1[0-7])(?:[0-5]\\d(?:[0-5]\\d)?|:[0-5]\\d(?::[0-5]\\d)?)?|18(?:00(?:00)?|:00(?::00)?)?))';
+const FUSO_FIXO_MOTOR = new RegExp(`^(?:Z|${OFFSET_NUMERICO_ZONA}|(?:UTC|GMT|UT)(?:${OFFSET_NUMERICO_ZONA})?)$`);
 
 interface PadraoAnalisado {
   temDataCompleta: boolean;
@@ -82,7 +84,7 @@ function lerArgumentosFormatacao(texto: string): { argumentos?: string[]; erro?:
 function fusoHorarioValido(nome: string): boolean {
   const zona = nome.trim();
   if (!zona) return false;
-  if (OFFSET_ZONA.test(zona)) return true;
+  if (FUSO_FIXO_MOTOR.test(zona)) return true;
 
   try {
     new Intl.DateTimeFormat(undefined, { timeZone: zona });
