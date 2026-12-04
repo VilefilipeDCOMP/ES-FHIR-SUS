@@ -5,6 +5,15 @@ import {
   interpretarLocalErro,
   serializarConfigParaContrato,
 } from '../utils/mappingValidation';
+import {
+  AcessoNegadoError,
+  extrairErrosOperationOutcome,
+  extrairMensagemErroAuth,
+  NaoAutenticadoError,
+  notificarSessaoInvalida,
+  obterCabecalhoAuth,
+  obterTokenCsrf,
+} from './authApi';
 import { SemConfigAtivaError, type MappingGateway } from './mappingGateway';
 import { criarMockMappingApi } from './mockMappingApi';
 
@@ -32,12 +41,42 @@ export async function safeParseJson<T>(res: Response): Promise<T | null> {
   }
 }
 
+function montarHeaders(comJson = false): Record<string, string> {
+  const auth = obterCabecalhoAuth();
+  const csrf = comJson ? obterTokenCsrf() : null;
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (comJson) headers['Content-Type'] = 'application/json';
+  if (auth) headers.Authorization = auth;
+  if (csrf) headers['X-XSRF-TOKEN'] = csrf;
+  return headers;
+}
+
 function extrairErrosDoCorpo(
   body: Record<string, unknown> | null,
   status: number,
   configContexto?: MapeamentoConfig,
   contextoTeste?: { recurso: RecursoFhir; sentido: SentidoTipo }
 ): ErroValidacao[] {
+  const errosOutcome = extrairErrosOperationOutcome(body, status);
+  if (errosOutcome) {
+    if (status === 401 && obterCabecalhoAuth()) {
+      notificarSessaoInvalida(errosOutcome[0]!.motivo);
+    }
+    return errosOutcome.map((e) => ({
+      ...e,
+      alvo:
+        e.alvo ??
+        (configContexto && e.local
+          ? interpretarLocalErro(e.local, configContexto, contextoTeste)
+          : undefined),
+    }));
+  }
+
+  if (status === 401 && obterCabecalhoAuth()) {
+    notificarSessaoInvalida(extrairMensagemErroAuth(body, 401));
+  }
   if (body && Array.isArray(body.detalhes) && body.detalhes.length > 0) {
     return (body.detalhes as Array<Record<string, unknown>>).map((item) => {
       const local = typeof item.caminho === 'string' ? item.caminho : `API (HTTP ${status})`;
@@ -135,7 +174,19 @@ function extrairConfigDeCorpo(body: unknown): MapeamentoConfig | null {
 
 export const httpMappingApi: MappingGateway = {
   async buscarConfiguracaoAtiva(): Promise<MapeamentoConfig> {
-    const res = await fetch(`${API_BASE}/ativa`);
+    const res = await fetch(`${API_BASE}/ativa`, {
+      headers: montarHeaders(false),
+    });
+    if (res.status === 401) {
+      const body = await safeParseJson<unknown>(res);
+      const msg = extrairMensagemErroAuth(body, 401);
+      if (obterCabecalhoAuth()) notificarSessaoInvalida(msg);
+      throw new NaoAutenticadoError(msg);
+    }
+    if (res.status === 403) {
+      const body = await safeParseJson<unknown>(res);
+      throw new AcessoNegadoError(extrairMensagemErroAuth(body, 403));
+    }
     if (res.status === 404) {
       const body = await safeParseJson<Record<string, unknown>>(res);
       const msg =
@@ -159,7 +210,7 @@ export const httpMappingApi: MappingGateway = {
     const payload = serializarConfigParaContrato(config);
     const res = await fetch(`${API_BASE}/validar`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: montarHeaders(true),
       body: JSON.stringify(payload),
     });
 
@@ -216,7 +267,7 @@ export const httpMappingApi: MappingGateway = {
   async testarConversao(params) {
     const res = await fetch(`${API_BASE}/testar`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: montarHeaders(true),
       body: JSON.stringify({
         ...params,
         config: serializarConfigParaContrato(params.config),
@@ -322,7 +373,7 @@ export const httpMappingApi: MappingGateway = {
     const payload = serializarConfigParaContrato(config);
     const res = await fetch(API_BASE, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: montarHeaders(true),
       body: JSON.stringify(payload),
     });
 
