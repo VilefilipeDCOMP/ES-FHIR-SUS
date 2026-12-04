@@ -1,17 +1,21 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import backendConfigPadraoRaw from '../../../fhirsus/src/main/resources/mapeamento-mvp-sintetico.json?raw';
 import App from '../App';
+import { UsersPanel } from '../components/users/UsersPanel';
 import {
   CONFIG_INICIAL_SINTETICA,
   EXEMPLOS_SINTETICOS,
 } from '../data/syntheticExamples';
 import {
+  AcessoNegadoError,
   codificarBasicAuth,
   definirCredencialBasic,
   definirTokenCsrf,
+  GestaoUsuariosApiError,
   httpAuthApi,
   limparCredencialBasic,
+  NaoAutenticadoError,
   obterCabecalhoAuth,
   obterTokenCsrf,
   type AuthGateway,
@@ -25,7 +29,12 @@ function criarAuthHttpParaTeste(): AuthGateway {
   };
 }
 
-function respostaOperationOutcome(status: 401 | 403, code: string, diagnostics: string): Response {
+function respostaOperationOutcome(
+  status: 400 | 401 | 403 | 404 | 409,
+  code: string,
+  diagnostics: string,
+  expression?: string
+): Response {
   return new Response(
     JSON.stringify({
       resourceType: 'OperationOutcome',
@@ -34,6 +43,7 @@ function respostaOperationOutcome(status: 401 | 403, code: string, diagnostics: 
           severity: 'error',
           code,
           diagnostics,
+          ...(expression ? { expression: [expression] } : {}),
         },
       ],
     }),
@@ -318,5 +328,379 @@ describe('Autenticação HTTP Basic, CSRF e Auditoria por Papel (FE-03 / DB-01)'
       const headers = new Headers(init?.headers);
       expect(headers.get('X-Requested-With')).toBe('XMLHttpRequest');
     }
+  });
+});
+
+describe('Gestão Administrativa de Contas e RBAC (Issue #113 / SEC-02)', () => {
+  it('permite ADMINISTRADOR listar, cadastrar e desativar contas com CSRF sem reter senha em claro', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'administrador', papel: 'ADMINISTRADOR' }), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-XSRF-TOKEN': 'csrf-admin-113',
+          },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 1, conteudo: backendConfigPadraoRaw }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'administrador' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-admin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    const menu = within(screen.getByRole('navigation', { name: 'Menu principal' }));
+    const botaoContas = menu.getByRole('button', { name: 'Contas' });
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([
+          { id: 1, login: 'administrador', papel: 'ADMINISTRADOR', ativo: true },
+          { id: 2, login: 'editor', papel: 'EDITOR', ativo: true },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(botaoContas);
+
+    const tabela = await screen.findByRole('table');
+    expect(within(tabela).getByText('administrador')).toBeInTheDocument();
+    expect(within(tabela).getByText('editor')).toBeInTheDocument();
+    expect(within(tabela).getByText('Não é possível desativar a própria conta')).toBeInTheDocument();
+
+    const campoLogin = screen.getByLabelText('Login') as HTMLInputElement;
+    const campoSenha = screen.getByLabelText('Senha') as HTMLInputElement;
+    const campoPapel = screen.getByLabelText('Papel') as HTMLSelectElement;
+
+    fireEvent.change(campoLogin, { target: { value: 'novo-editor' } });
+    fireEvent.change(campoSenha, { target: { value: 'segredo-forte-123' } });
+    fireEvent.change(campoPapel, { target: { value: 'EDITOR' } });
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ id: 3, login: 'novo-editor', papel: 'EDITOR', ativo: true }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar conta' }));
+
+    const statusCadastro = await screen.findByRole('status');
+    expect(statusCadastro).toHaveTextContent('Conta "novo-editor" (EDITOR) cadastrada com sucesso.');
+
+    const chamadaCadastro = fetchSpy.mock.calls.find(
+      ([url, init]) => url === '/api/usuarios' && init?.method === 'POST'
+    );
+    expect(chamadaCadastro?.[1]).toMatchObject({
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: codificarBasicAuth('administrador', 'senha-admin'),
+        'X-XSRF-TOKEN': 'csrf-admin-113',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify({
+        login: 'novo-editor',
+        senha: 'segredo-forte-123',
+        papel: 'EDITOR',
+      }),
+    });
+
+    // Senha em claro não permanece no formulário nem em storage/DOM após o cadastro
+    expect(campoLogin.value).toBe('');
+    expect(campoSenha.value).toBe('');
+    expect(campoPapel.value).toBe('EDITOR');
+    expect(document.body.textContent).not.toContain('segredo-forte-123');
+    expect(sessionStorage.getItem('fhirsus_auth_basic_v1')).not.toContain('segredo-forte-123');
+    expect(Object.values(sessionStorage).join(' ')).not.toContain('segredo-forte-123');
+    expect(Object.values(localStorage).join(' ')).not.toContain('segredo-forte-123');
+
+    // Desativação de conta criada
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ id: 3, login: 'novo-editor', papel: 'EDITOR', ativo: false }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Desativar conta novo-editor' }));
+
+    const statusDesativacao = await screen.findByRole('status');
+    expect(statusDesativacao).toHaveTextContent('Conta "novo-editor" desativada com sucesso.');
+
+    const chamadaDesativar = fetchSpy.mock.calls.find(
+      ([url, init]) => url === '/api/usuarios/3/desativar' && init?.method === 'PATCH'
+    );
+    expect(chamadaDesativar?.[1]).toMatchObject({
+      method: 'PATCH',
+      headers: {
+        Authorization: codificarBasicAuth('administrador', 'senha-admin'),
+        'X-XSRF-TOKEN': 'csrf-admin-113',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+
+    const linhaDesativada = within(screen.getByRole('table'))
+      .getByText('novo-editor')
+      .closest('tr');
+    expect(linhaDesativada).not.toBeNull();
+    expect(within(linhaDesativada!).getByText('Inativa')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Desativar conta novo-editor' })
+    ).not.toBeInTheDocument();
+
+    // Erro 409 OperationOutcome (login duplicado) é exibido sem ecoar a senha
+    fireEvent.change(campoLogin, { target: { value: 'editor' } });
+    fireEvent.change(campoSenha, { target: { value: 'outra-senha-123' } });
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(409, 'duplicate', 'Login já cadastrado.', 'login')
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar conta' }));
+
+    const alertaDuplicado = await screen.findByRole('alert');
+    expect(alertaDuplicado).toHaveTextContent('Login já cadastrado.');
+    expect(alertaDuplicado).not.toHaveTextContent('outra-senha-123');
+  });
+
+  it('oculta gestão de contas para EDITOR na navegação e trata bloqueios 401/403 OperationOutcome', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-113' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 1, conteudo: backendConfigPadraoRaw }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    const menu = within(screen.getByRole('navigation', { name: 'Menu principal' }));
+    expect(menu.queryByRole('button', { name: 'Contas' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cadastrar conta' })).not.toBeInTheDocument();
+
+    // Guard defensivo do painel para EDITOR sem acionar API administrativa
+    const chamadasAntesDoPainel = fetchSpy.mock.calls.length;
+    const { unmount } = render(
+      <UsersPanel
+        gateway={criarAuthHttpParaTeste()}
+        identidade={{ usuario: 'editor', papel: 'EDITOR' }}
+      />
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Acesso restrito a administradores');
+    expect(screen.queryByRole('button', { name: 'Cadastrar conta' })).not.toBeInTheDocument();
+    expect(fetchSpy.mock.calls.length).toBe(chamadasAntesDoPainel);
+    unmount();
+
+    // Contrato HTTP: EDITOR recebe 403 OperationOutcome nas rotas /api/usuarios
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(403, 'forbidden', 'Acesso negado')
+    );
+    await expect(httpAuthApi.listarUsuarios()).rejects.toThrow(AcessoNegadoError);
+
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(403, 'forbidden', 'Acesso negado')
+    );
+    await expect(
+      httpAuthApi.cadastrarUsuario({ login: 'x', senha: 'y', papel: 'EDITOR' })
+    ).rejects.toThrow(AcessoNegadoError);
+
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(403, 'forbidden', 'Você não pode desativar a própria conta.')
+    );
+    await expect(httpAuthApi.desativarUsuario(1)).rejects.toThrow(
+      'Você não pode desativar a própria conta.'
+    );
+
+    // Contrato HTTP: 400 OperationOutcome retorna GestaoUsuariosApiError
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(400, 'invalid', 'Informe um login válido.', 'login')
+    );
+    await expect(
+      httpAuthApi.cadastrarUsuario({ login: 'a:b', senha: '123', papel: 'EDITOR' })
+    ).rejects.toThrow(GestaoUsuariosApiError);
+
+    // Contrato HTTP: usuário sem autenticação recebe 401 OperationOutcome
+    limparCredencialBasic();
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(401, 'login', 'Credenciais ausentes ou inválidas')
+    );
+    await expect(httpAuthApi.listarUsuarios()).rejects.toThrow(NaoAutenticadoError);
+
+    const ultimaChamada = fetchSpy.mock.calls[fetchSpy.mock.calls.length - 1];
+    expect(new Headers(ultimaChamada?.[1]?.headers).get('X-Requested-With')).toBe('XMLHttpRequest');
+  });
+
+  it('bloqueia acesso após desativação da conta com 401, limpa sessão e impede novo login', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-ativo' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 1, conteudo: backendConfigPadraoRaw }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    // Conta foi desativada no backend -> próxima operação autenticada recebe 401 OperationOutcome
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(401, 'login', 'Credenciais ausentes ou inválidas')
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Acesso à plataforma' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Credenciais ausentes ou inválidas');
+    expect(obterCabecalhoAuth()).toBeNull();
+    expect(obterTokenCsrf()).toBeNull();
+
+    // Nova tentativa de login com a conta desativada continua rejeitada com 401
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(401, 'login', 'Credenciais ausentes ou inválidas')
+    );
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Credenciais ausentes ou inválidas');
+    expect(obterCabecalhoAuth()).toBeNull();
+  });
+
+  it('ignora listagem GET /api/usuarios atrasada que resolve após criação ou desativação de conta', async () => {
+    definirCredencialBasic(codificarBasicAuth('administrador', 'senha-admin'));
+    definirTokenCsrf('csrf-admin-race');
+
+    let resolverListagemInicial!: (res: Response) => void;
+    let resolverListagemAtualizar!: (res: Response) => void;
+
+    const listagemInicialPendente = new Promise<Response>((resolve) => {
+      resolverListagemInicial = resolve;
+    });
+    const listagemAtualizarPendente = new Promise<Response>((resolve) => {
+      resolverListagemAtualizar = resolve;
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // 1. GET inicial lento ao montar UsersPanel
+      .mockReturnValueOnce(listagemInicialPendente)
+      // 2. POST cadastro conclui antes do GET inicial
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ id: 3, login: 'novo-atrasado', papel: 'EDITOR', ativo: true }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      // 3. GET ao clicar Atualizar (ficará pendente durante desativação)
+      .mockReturnValueOnce(listagemAtualizarPendente)
+      // 4. PATCH desativar conclui antes do GET de Atualizar
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ id: 3, login: 'novo-atrasado', papel: 'EDITOR', ativo: false }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+    render(
+      <UsersPanel
+        gateway={criarAuthHttpParaTeste()}
+        identidade={{ usuario: 'administrador', papel: 'ADMINISTRADOR' }}
+      />
+    );
+
+    expect(screen.getByText('Carregando contas cadastradas...')).toBeInTheDocument();
+
+    // Enquanto o GET inicial ainda está pendente, cadastra uma nova conta
+    fireEvent.change(screen.getByLabelText('Login'), { target: { value: 'novo-atrasado' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-segura-123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar conta' }));
+
+    const statusCriacao = await screen.findByRole('status');
+    expect(statusCriacao).toHaveTextContent('Conta "novo-atrasado" (EDITOR) cadastrada com sucesso.');
+
+    // Agora o GET inicial atrasado resolve com a lista antiga (sem 'novo-atrasado')
+    await act(async () => {
+      resolverListagemInicial(
+        new Response(
+          JSON.stringify([
+            { id: 1, login: 'administrador', papel: 'ADMINISTRADOR', ativo: true },
+            { id: 2, login: 'editor', papel: 'EDITOR', ativo: true },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      await Promise.resolve();
+    });
+
+    const tabelaPosCriacao = screen.getByRole('table');
+    expect(within(tabelaPosCriacao).getByText('novo-atrasado')).toBeInTheDocument();
+    expect(within(tabelaPosCriacao).queryByText('editor')).not.toBeInTheDocument();
+
+    // Dispara Atualizar (GET pendente) e, antes de resolver, desativa 'novo-atrasado'
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Desativar conta novo-atrasado' }));
+
+    const statusDesativacao = await screen.findByRole('status');
+    expect(statusDesativacao).toHaveTextContent('Conta "novo-atrasado" desativada com sucesso.');
+
+    // GET de Atualizar atrasado resolve trazendo 'novo-atrasado' ainda ativo
+    await act(async () => {
+      resolverListagemAtualizar(
+        new Response(
+          JSON.stringify([
+            { id: 1, login: 'administrador', papel: 'ADMINISTRADOR', ativo: true },
+            { id: 3, login: 'novo-atrasado', papel: 'EDITOR', ativo: true },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      await Promise.resolve();
+    });
+
+    const linha = within(screen.getByRole('table')).getByText('novo-atrasado').closest('tr');
+    expect(linha).not.toBeNull();
+    expect(within(linha!).getByText('Inativa')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Desativar conta novo-atrasado' })
+    ).not.toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 });

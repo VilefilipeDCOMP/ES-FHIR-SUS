@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { AuditPanel } from './components/audit/AuditPanel';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell, type SecaoPlataforma } from './components/layout/AppShell';
+import { UsersPanel } from './components/users/UsersPanel';
 import { DomainsTab } from './components/mapping/DomainsTab';
 import { JsonPreviewTab } from './components/mapping/JsonPreviewTab';
 import { LoadJsonModal } from './components/mapping/LoadJsonModal';
@@ -178,6 +179,8 @@ function AuthenticatedWorkspace({
     >
       {secaoPlataforma === 'AUDITORIA' ? (
         <AuditPanel gateway={auth} identidade={identidade} />
+      ) : secaoPlataforma === 'CONTAS' ? (
+        <UsersPanel gateway={auth} identidade={identidade} />
       ) : (
         <>
       <header

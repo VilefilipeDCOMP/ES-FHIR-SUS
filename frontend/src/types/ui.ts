@@ -65,6 +65,19 @@ export interface RegistroAuditoriaConfig {
   responsavel: string;
 }
 
+export interface ResumoUsuario {
+  id: number;
+  login: string;
+  papel: PapelUsuario;
+  ativo: boolean;
+}
+
+export interface CadastroUsuarioPayload {
+  login: string;
+  senha: string;
+  papel: PapelUsuario;
+}
+
 export interface ResultadoOperacao {
   acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR';
   sucesso: boolean;
