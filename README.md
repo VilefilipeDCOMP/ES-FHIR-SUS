@@ -77,6 +77,19 @@ O comando `npm run check` executa em sequência sem watch mode: `typecheck`, `li
 - O [MVP](fhirsus/src/main/resources/mapeamento-mvp-sintetico.json) é a configuração padrão do P4. A interface carrega o mesmo arquivo e oferece [exemplos FHIR e legados](fhirsus/src/main/resources/exemplos-mapeamento-mvp.json) para os oito recursos. O mapeamento inclui LOINC, terminologias HL7, transformações, expressões JSONata e obrigatoriedade condicional.
 - O [P3 legado](fhirsus/src/test/resources/fixtures/mapeamento-p3-legado.json) e a [Demo anterior](fhirsus/src/test/resources/fixtures/mapeamento-demo-sintetico.json) são fixtures de regressão do backend.
 
+## Execução com Docker Compose
+
+Na raiz do repositório, o arquivo `docker-compose.yml` orquestra PostgreSQL 18 (`db`), backend Spring Boot (`backend`, porta `8080`) e frontend Nginx (`frontend`, porta `5173`, com proxy `/api/` para `backend:8080`).
+
+1. Copie `.env.example` para `.env` (não versionado) ou exporte as variáveis no shell, definindo `FHIRSUS_DEMO_ADMIN_PASSWORD` e `FHIRSUS_DEMO_EDITOR_PASSWORD` para criar as contas `administrador` e `editor` no primeiro boot (com a tabela `usuario` vazia):
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+2. Acesse a interface em `http://localhost:5173` e a verificação de saúde do backend em `http://localhost:8080/actuator/health`.
+
 ## Execução local ponta a ponta
 
 > Os comandos abaixo assumem a **raiz do repositório** como diretório atual, exceto quando indicarem `cd`.
