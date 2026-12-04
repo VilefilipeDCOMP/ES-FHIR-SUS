@@ -11,11 +11,14 @@ import { criarMockMappingApi } from '../services/mockMappingApi';
 import type { MapeamentoConfig } from '../types/domain';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
 import {
+  extrairCamposSimples,
   importarArquivoConfig,
   MAX_JSON_BYTES,
   validarEProcessarJsonTexto,
 } from '../utils/jsonIngest';
 import {
+  analisarCaminhoDestino,
+  analisarCaminhoOrigem,
   avaliarPendenciasRecurso,
   caminhoFhirAtendeRequisito,
   criarTabelaInversa,
@@ -443,6 +446,41 @@ describe('5. Ingestão de JSON (UC-02) e Importação JSON/YAML (UC-04 / Cenári
     expect(res.sucesso).toBe(true);
     expect(res.campos.some((c) => c.caminho === 'identifier[0].value')).toBe(true);
     expect(res.campos.some((c) => c.caminho === 'code.coding[0].code')).toBe(true);
+  });
+
+  it('trata arrays aninhados em extrairCamposSimples sem gerar caminhos inválidos', () => {
+    const avisos: Array<{ local: string; motivo: string; severidade: 'ERRO' | 'AVISO' }> = [];
+    const campos = extrairCamposSimples(
+      {
+        matriz: [[1, 2]],
+        matrizObjetos: [[{ codigo: 'ABC' }]],
+        matrizVazia: [[]],
+      },
+      '',
+      avisos
+    );
+
+    expect(campos).toEqual([
+      {
+        caminho: 'matriz[0][0]',
+        caminhoJsonPath: '$.matriz[0][0]',
+        valorExemplo: '1',
+        tipo: 'number',
+      },
+      {
+        caminho: 'matrizObjetos[0][0].codigo',
+        caminhoJsonPath: '$.matrizObjetos[0][0].codigo',
+        valorExemplo: 'ABC',
+        tipo: 'string',
+      },
+    ]);
+    expect(campos.some((c) => /\.\d+/.test(c.caminho))).toBe(false);
+    for (const campo of campos) {
+      expect(analisarCaminhoDestino(campo.caminho).ok).toBe(true);
+      expect(analisarCaminhoOrigem(campo.caminhoJsonPath!).ok).toBe(true);
+    }
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]!.local).toBe('matrizVazia[0]');
   });
 
   it('importa arquivo de configuração YAML válido no formato MapeamentoConfig real', async () => {
