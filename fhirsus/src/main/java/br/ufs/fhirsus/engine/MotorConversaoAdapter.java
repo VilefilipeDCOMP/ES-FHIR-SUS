@@ -42,11 +42,6 @@ public class MotorConversaoAdapter implements ConversionEngine {
     }
 
     @Override
-    public ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido) {
-        return converter(payload, recurso, sentido, obterConfiguracaoAtiva());
-    }
-
-    @Override
     public ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido, MapeamentoConfig configuracao) {
         JsonNode payloadParaMotor = normalizarPayload(payload, recurso, sentido);
 

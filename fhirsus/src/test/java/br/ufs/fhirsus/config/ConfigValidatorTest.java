@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import br.ufs.fhirsus.config.domain.ConfigParser;
 import br.ufs.fhirsus.config.domain.ConfigValidator;
+import br.ufs.fhirsus.config.domain.ErroValidacao;
 import br.ufs.fhirsus.map.DominioValores;
 import br.ufs.fhirsus.map.Mapeamento;
 import br.ufs.fhirsus.map.MapeamentoConfig;
@@ -25,6 +26,19 @@ class ConfigValidatorTest {
     @Test
     void configValidaNaoTemErros() {
         assertTrue(validator.validar(parser.parse(Fixtures.ler("config-valida.json"))).isEmpty());
+    }
+
+    @Test
+    void validaReferenciaEUnicidadeDoDominioAposRemoverEspacos() {
+        var config = parser.parse(Fixtures.ler("config-valida.json")
+                .replace("\"nome\": \"sexo\"", "\"nome\": \" sexo \"")
+                .replace("\"parametroConversao\": \"sexo\"", "\"parametroConversao\": \"\\tsexo \""));
+        assertTrue(validator.validar(config).isEmpty());
+
+        var duplicado = new DominioValores("sexo", Map.of("M", "male"));
+        var comDuplicado = new MapeamentoConfig(config.mapeamentos(), List.of(config.dominios().get(0), duplicado));
+        assertEquals(List.of(new ErroValidacao("dominios[1].nome", "duplicado: sexo")),
+                validator.validar(comDuplicado));
     }
 
     @Test

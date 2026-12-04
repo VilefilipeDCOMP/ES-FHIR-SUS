@@ -146,7 +146,7 @@ public class ConfigValidator {
             case DOMINIO -> {
                 if (vazio(parametro)) {
                     erros.add(new ErroValidacao(campo, "obrigatório em DOMINIO (nome do domínio)"));
-                } else if (!dominios.contains(parametro)) {
+                } else if (!dominios.contains(parametro.strip())) {
                     erros.add(new ErroValidacao(campo, "domínio inexistente: " + parametro));
                 }
             }

@@ -8,6 +8,7 @@ import java.util.Optional;
 public record DominioValores(String nome, Map<String, String> equivalencia) {
 
     public DominioValores {
+        nome = nome == null ? null : nome.strip();
         equivalencia = equivalencia == null
                 ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(equivalencia));

@@ -37,11 +37,12 @@ class MotorConversaoAdapterTest {
 
     private ConfigService configService;
     private MotorConversaoAdapter adapter;
+    private MapeamentoConfig configuracao;
 
     @BeforeEach
     void setUp() {
         configService = mock(ConfigService.class);
-        when(configService.ativaComoModelo()).thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
+        configuracao = ConfiguracaoSinteticaTeste.modelo();
         adapter = new MotorConversaoAdapter(configService);
     }
 
@@ -59,7 +60,7 @@ class MotorConversaoAdapterTest {
                 }
                 """);
 
-        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configuracao);
 
         assertNotNull(legado);
         assertEquals("PED-001", legado.path("numeroPedido").asText());
@@ -74,7 +75,7 @@ class MotorConversaoAdapterTest {
                 {"codigoExame":"LAB-042","situacao":"LIBERADO","resultado":42.5}
                 """);
 
-        ObjectNode fhir = adapter.converter(legado, "Observation", SentidoConversao.TO_FHIR);
+        ObjectNode fhir = adapter.converter(legado, "Observation", SentidoConversao.TO_FHIR, configuracao);
 
         assertNotNull(fhir);
         assertEquals("Observation", fhir.path("resourceType").asText());
@@ -92,7 +93,7 @@ class MotorConversaoAdapterTest {
                 .put("resultado", 42.5);
 
         FalhaConversao falha = assertThrows(FalhaConversao.class,
-                () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR));
+                () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR, configuracao));
         assertEquals(FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA, falha.getCodigo());
         assertEquals("$.situacao", falha.getCaminho());
     }
@@ -105,7 +106,7 @@ class MotorConversaoAdapterTest {
                 .put("resultado", 42.5);
 
         FalhaConversao falha = assertThrows(FalhaConversao.class,
-                () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR));
+                () -> adapter.converter(item, "Observation", SentidoConversao.TO_FHIR, configuracao));
         assertEquals(FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA, falha.getCodigo());
         assertEquals("$.codigoExame", falha.getCaminho());
     }
@@ -121,7 +122,7 @@ class MotorConversaoAdapterTest {
                 }
                 """);
 
-        ObjectNode report = adapter.converter(respostaLab, "DiagnosticReport", SentidoConversao.TO_FHIR);
+        ObjectNode report = adapter.converter(respostaLab, "DiagnosticReport", SentidoConversao.TO_FHIR, configuracao);
 
         assertNotNull(report);
         assertEquals("DiagnosticReport", report.path("resourceType").asText());
@@ -144,16 +145,16 @@ class MotorConversaoAdapterTest {
                 """);
 
         FalhaConversao ex = assertThrows(FalhaConversao.class, () ->
-                adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO)
+                adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configuracao)
         );
 
         assertEquals(FalhaConversao.Codigo.CODIGO_SEM_EQUIVALENCIA, ex.getCodigo());
     }
 
     @Test
-    @DisplayName("Deve utilizar configuração customizada ativa vinda do ConfigService (PostgreSQL)")
-    void deveUtilizarConfiguracaoAtivaDoPostgres() throws Exception {
-        MapeamentoConfig customConfig = JSON.readValue("""
+    @DisplayName("Deve usar a configuração recebida sem consultar o serviço de configuração")
+    void deveUtilizarConfiguracaoRecebida() throws Exception {
+        MapeamentoConfig configPersonalizada = JSON.readValue("""
                 {
                   "mapeamentos": [
                     {
@@ -173,8 +174,6 @@ class MotorConversaoAdapterTest {
                 }
                 """, MapeamentoConfig.class);
 
-        when(configService.ativaComoModelo()).thenReturn(Optional.of(customConfig));
-
         JsonNode entrada = JSON.readTree("""
                 {
                   "resourceType": "ServiceRequest",
@@ -182,10 +181,11 @@ class MotorConversaoAdapterTest {
                 }
                 """);
 
-        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        ObjectNode legado = adapter.converter(
+                entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configPersonalizada);
 
         assertEquals("PED-CUSTOM-77", legado.path("pedidoCustom").asText());
-        verify(configService, atLeastOnce()).ativaComoModelo();
+        verifyNoInteractions(configService);
     }
 
     @ParameterizedTest
@@ -204,7 +204,7 @@ class MotorConversaoAdapterTest {
         JsonNode entrada = JSON.readTree(jsonInvalido);
 
         assertThrows(FalhaConversao.class,
-                () -> adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO));
+                () -> adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configuracao));
     }
 
     @Test
@@ -222,7 +222,7 @@ class MotorConversaoAdapterTest {
                 }
                 """);
 
-        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configuracao);
 
         assertEquals("PED-ID-001", legado.path("numeroPedido").asText());
         assertEquals("LAB-042", legado.path("codigoExame").asText());
@@ -244,7 +244,7 @@ class MotorConversaoAdapterTest {
                 """);
 
         FalhaConversao falha = assertThrows(FalhaConversao.class,
-                () -> adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO));
+                () -> adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configuracao));
 
         assertEquals(FalhaConversao.Codigo.CAMPO_OBRIGATORIO, falha.getCodigo());
         assertEquals("numeroPedido", falha.getCaminho());
@@ -270,7 +270,7 @@ class MotorConversaoAdapterTest {
                 }
                 """.formatted(codeJson));
 
-        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configuracao);
 
         assertEquals("PED-001", legado.path("numeroPedido").asText());
         assertEquals("LAB-042", legado.path("codigoExame").asText());
@@ -301,15 +301,15 @@ class MotorConversaoAdapterTest {
                 }
                 """);
 
-        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        ObjectNode legado = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configuracao);
 
         assertEquals("PED-MULTI-01", legado.path("numeroPedido").asText());
         assertEquals("LAB-042", legado.path("codigoExame").asText());
     }
 
     @Test
-    @DisplayName("Deve refletir troca dinâmica de configuração imediatamente entre requisições")
-    void deveRefletirTrocaDinamicaDeConfiguracaoImediatamente() throws Exception {
+    @DisplayName("Deve converter cada requisição com a configuração já obtida")
+    void deveConverterComAConfiguracaoFixadaPorRequisicao() throws Exception {
         MapeamentoConfig v1 = JSON.readValue("""
                 {
                   "mapeamentos": [{
@@ -336,14 +336,18 @@ class MotorConversaoAdapterTest {
                 """);
 
         when(configService.ativaComoModelo()).thenReturn(Optional.of(v1));
-        ObjectNode res1 = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        var configuracaoV1 = adapter.obterConfiguracaoAtiva();
+        when(configService.ativaComoModelo()).thenReturn(Optional.of(v2));
+        var configuracaoV2 = adapter.obterConfiguracaoAtiva();
+
+        ObjectNode res1 = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configuracaoV1);
         assertEquals("PED-900", res1.path("pedidoV1").asText());
         assertFalse(res1.has("pedidoV2"));
 
-        when(configService.ativaComoModelo()).thenReturn(Optional.of(v2));
-        ObjectNode res2 = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
+        ObjectNode res2 = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO, configuracaoV2);
         assertEquals("PED-900", res2.path("pedidoV2").asText());
         assertFalse(res2.has("pedidoV1"));
+        verify(configService, times(2)).ativaComoModelo();
     }
 
     @ParameterizedTest
