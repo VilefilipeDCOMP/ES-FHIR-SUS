@@ -244,6 +244,45 @@ class ClinicalGatewayControllerTest {
     }
 
     @Test
+    @DisplayName("Issue 03: Deve responder HTTP 502 com OperationOutcome quando item do laboratório vier sem código de exame")
+    void deveResponderHttp502QuandoItemDoLabVierSemCodigo() throws Exception {
+        ObjectNode respostaSemCodigo = mapper.createObjectNode();
+        respostaSemCodigo.put("status_execucao", "CONCLUIDO");
+        respostaSemCodigo.put("codigo_pedido", "PED-001");
+        respostaSemCodigo.putArray("laudo_itens").addObject().put("resultado_valor", "Reagente");
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenReturn(respostaSemCodigo);
+
+        String serviceRequestJson = """
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-006",
+                  "code": { "coding": [{ "code": "EXAME-001" }] }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(serviceRequestJson))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("transient"));
+    }
+
+    @Test
+    @DisplayName("Issue 03: Deve responder HTTP 400 com OperationOutcome para header numérico inválido")
+    void deveResponderHttp400ComOperationOutcomeParaHeaderInvalido() throws Exception {
+        mockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Simular-Delay-Lab-Ms", "nao-numerico")
+                .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("invalid"));
+    }
+
+    @Test
     @DisplayName("Issue #64: Deve rejeitar X-Simular-Delay-Lab-Ms acima de 30000 ms com HTTP 400 OperationOutcome")
     void deveRejeitarDelaySimuladoAcimaDoTetoComHttp400() throws Exception {
         String serviceRequestJson = """

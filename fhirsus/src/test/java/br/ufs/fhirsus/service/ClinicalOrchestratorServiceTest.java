@@ -325,7 +325,7 @@ class ClinicalOrchestratorServiceTest {
                 {"resourceType":"ServiceRequest","id":"ped-1","code":{"coding":[{"code":"EXAME-001"}]}}
                 """);
 
-        assertThrows(br.ufs.fhirsus.exception.InvalidPayloadException.class, () ->
+        assertThrows(br.ufs.fhirsus.exception.LabUnavailableException.class, () ->
                 service.processarFluxoCompleto(pedido));
     }
 
