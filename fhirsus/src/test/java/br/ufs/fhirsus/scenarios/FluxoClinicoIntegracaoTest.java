@@ -70,8 +70,15 @@ class FluxoClinicoIntegracaoTest {
                 .replace("PAC-001", "paciente-sintetico-privado");
 
         HttpResponse<String> sucesso = enviarPedido(pedido(payload).build());
-        HttpResponse<String> falha = enviarPedido(pedido(payload)
-                .header("X-Simular-Falha-Lab", "true").build());
+        HttpServer labComErro = iniciarLaboratorioComErro(500, 0);
+        HttpResponse<String> falha;
+        try {
+            laboratorio.setBaseUrl("http://127.0.0.1:" + labComErro.getAddress().getPort());
+            falha = enviarPedido(pedido(payload).build());
+        } finally {
+            labComErro.stop(0);
+            laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        }
 
         assertThat(sucesso.statusCode()).isEqualTo(200);
         assertThat(sucesso.body()).contains("pedido-sintetico-privado", "paciente-sintetico-privado", "99 mg/dL");
@@ -104,8 +111,15 @@ class FluxoClinicoIntegracaoTest {
     @Test
     void deveResponderComErroQuandoLaboratorioFalharEProcessarProximoPedido() throws Exception {
         String payload = carregarPedidoValido();
-        HttpResponse<String> erro = enviarPedido(pedido(payload)
-                .header("X-Simular-Falha-Lab", "true").build());
+        HttpServer labComErro = iniciarLaboratorioComErro(500, 0);
+        HttpResponse<String> erro;
+        try {
+            laboratorio.setBaseUrl("http://127.0.0.1:" + labComErro.getAddress().getPort());
+            erro = enviarPedido(pedido(payload).build());
+        } finally {
+            labComErro.stop(0);
+            laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        }
         verificarBundleFinal(enviarPedido(pedido(payload).build()));
         verificarOperationOutcome(erro, 502);
     }
@@ -136,11 +150,41 @@ class FluxoClinicoIntegracaoTest {
     }
 
     @Test
-    void deveRejeitarDelaySimuladoAcimaDoTetoComOperationOutcome() throws Exception {
-        HttpResponse<String> resposta = enviarPedido(pedido(carregarPedidoValido())
-                .header("X-Simular-Delay-Lab-Ms", "30001")
-                .build());
-        verificarOperationOutcome(resposta, 400);
+    void deveRecuperarCom200AposTimeoutDoLaboratorio() throws Exception {
+        int timeoutOriginal = laboratorio.getTimeoutMs();
+        HttpServer labLento = iniciarLaboratorioComErro(500, 700);
+        HttpResponse<String> erro;
+        try {
+            laboratorio.setTimeoutMs(200);
+            laboratorio.setBaseUrl("http://127.0.0.1:" + labLento.getAddress().getPort());
+            erro = enviarPedido(pedido(carregarPedidoValido()).build());
+        } finally {
+            labLento.stop(0);
+            laboratorio.setTimeoutMs(timeoutOriginal);
+            laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        }
+        verificarOperationOutcome(erro, 504);
+        verificarBundleFinal(enviarPedido(pedido(carregarPedidoValido()).build()));
+    }
+
+    private HttpServer iniciarLaboratorioComErro(int status, long atrasoMs) throws IOException {
+        HttpServer servidor = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        servidor.createContext("/pedidos", exchange -> {
+            if (atrasoMs > 0) {
+                try {
+                    Thread.sleep(atrasoMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            byte[] corpo = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, corpo.length);
+            try (OutputStream resposta = exchange.getResponseBody()) {
+                resposta.write(corpo);
+            }
+        });
+        servidor.start();
+        return servidor;
     }
 
     private String urlLocal() {

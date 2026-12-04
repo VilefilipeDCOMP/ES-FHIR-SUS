@@ -120,6 +120,26 @@ class LabLegacyClientTest {
     }
 
     @Test
+    void naoExpoeCorpoDaRespostaDoLaboratorioQuandoEleRejeitaOPedido() {
+        String dadoSensivel = "paciente-sintetico-privado";
+        server.createContext("/pedidos", exchange -> {
+            byte[] bytes = ("{\"erro\":\"" + dadoSensivel + "\"}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(400, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+
+        LabLegacyClient client = new LabLegacyClient(new LabClientProperties("http://localhost:" + port, 3000));
+        ObjectNode pedido = mapper.createObjectNode().put("codigo_pedido", "PED-001");
+
+        LabUnavailableException erro = assertThrows(LabUnavailableException.class,
+                () -> client.enviarPedidoLegado(pedido));
+        assertTrue(erro.getMessage().contains("HTTP 400"));
+        assertFalse(erro.getMessage().contains(dadoSensivel));
+    }
+
+    @Test
     @DisplayName("API-03: Deve lançar LabUnavailableException quando laboratório estiver fora do ar (indisponível)")
     void deveLancarLabUnavailableExceptionQuandoServidorInacessivel() {
         // Aponta para uma porta fechada/invalida
@@ -129,7 +149,9 @@ class LabLegacyClientTest {
         ObjectNode pedido = mapper.createObjectNode();
         pedido.put("codigo_pedido", "PED-001");
 
-        assertThrows(LabUnavailableException.class, () -> client.enviarPedidoLegado(pedido));
+        LabUnavailableException erro = assertThrows(LabUnavailableException.class,
+                () -> client.enviarPedidoLegado(pedido));
+        assertEquals("Falha na comunicação ou laboratório indisponível", erro.getMessage());
     }
 
     @Test

@@ -174,8 +174,21 @@ class ClinicalGatewayIntegrationTest {
 
     @Test
     void deveRejeitarJsonMalformado() throws Exception {
-        verificarOperationOutcome("{\"resourceType\":", 400, "structure")
-                .andExpect(jsonPath("$.issue[0].expression[0]").value("request.body"));
+        verificarOperationOutcome("{\"resourceType\":\"paciente-sintetico-privado\"", 400, "structure")
+                .andExpect(jsonPath("$.issue[0].expression[0]").value("request.body"))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("paciente-sintetico-privado"))));
+        verifyNoInteractions(labClient);
+    }
+
+    @Test
+    void deveResponder415ComOperationOutcomeParaContentTypeNaoSuportado() throws Exception {
+        mvc.perform(post("/api/v1/clinical/requests")
+                        .contentType("text/plain")
+                        .content(pedido(CODIGO_LOINC_MAPEADO)))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentTypeCompatibleWith("application/fhir+json"))
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].code").value("not-supported"));
         verifyNoInteractions(labClient);
     }
 
