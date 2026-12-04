@@ -123,6 +123,44 @@ class ConfigControllerTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {
+        "formatar_data(uuuu-dd, dd/MM/uuuu)",
+        "formatar_data(YYYY-MM-dd, uuuu-MM-dd)",
+        "formatar_data(uuuu-MM-EEE, uuuu-MM-dd)",
+        "formatar_data([uuuu]-MM-dd, dd/MM/uuuu)",
+        "formatar_data(uuuu-MM-dd B, uuuu-MM-dd HH:mm)"
+    })
+    void rejeitaPadroesTemporaisIncompletosCom422ConfigInvalida(String parametro) throws Exception {
+        var json = """
+            {"mapeamentos":[{"recurso":"Patient","toFHIR":[
+              {"caminhoOrigem":"$.campo","caminhoDestino":"birthDate","tipoConversao":"TRANSFORMACAO","parametroConversao":"%s","obrigatorio":true}]}]}
+            """.formatted(parametro);
+
+        mvc.perform(post("/api/config/validar").contentType("application/json").content(json))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.erro").value("CONFIG_INVALIDA"))
+                .andExpect(jsonPath("$.detalhes[0].caminho").value("mapeamentos[0].toFHIR[0].parametroConversao"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "formatar_data(uuuu-MM-dd, dd/MM/uuuu)",
+        "formatar_data(dd/MM/yyyy G, uuuu-MM-dd)",
+        "formatar_data(uuuuMMdd[ HHmmss], dd/MM/uuuu[ HH:mm:ssXXX], UTC)",
+        "formatar_data(uuuu-MM-dd hh:mm B, uuuu-MM-dd HH:mm)"
+    })
+    void aceitaPadroesTemporaisValidosCom200NaValidacaoHttp(String parametro) throws Exception {
+        var json = """
+            {"mapeamentos":[{"recurso":"Patient","toFHIR":[
+              {"caminhoOrigem":"$.campo","caminhoDestino":"birthDate","tipoConversao":"TRANSFORMACAO","parametroConversao":"%s","obrigatorio":true}]}]}
+            """.formatted(parametro);
+
+        mvc.perform(post("/api/config/validar").contentType("application/json").content(json))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valida").value(true));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"/api/config", "/api/config/validar", "/api/config/testar"})
     void corpoAusenteRetorna400(String rota) throws Exception {
         mvc.perform(post(rota).contentType("application/json"))
