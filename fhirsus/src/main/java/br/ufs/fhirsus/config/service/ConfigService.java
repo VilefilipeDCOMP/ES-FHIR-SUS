@@ -25,7 +25,8 @@ public class ConfigService {
     private final MotorConversao motor = new MotorConversao();
     private final ConfigVersaoRepository repository;
     private final AuditoriaService auditoria;
-    private final AtomicReference<ModeloAtivoEmCache> cacheAtivo = new AtomicReference<>();
+    private final AtomicReference<ModeloAtivoEmCache> cacheAtivo =
+            new AtomicReference<>(ModeloAtivoEmCache.vazio());
 
     @Autowired
     public ConfigService(ConfigVersaoRepository repository, AuditoriaService auditoria) {
@@ -38,7 +39,11 @@ public class ConfigService {
         this.auditoria = auditoria;
     }
 
-    private record ModeloAtivoEmCache(Long id, Integer versao, MapeamentoConfig modelo) {}
+    private record ModeloAtivoEmCache(Long id, Integer versao, MapeamentoConfig modelo) {
+        private static ModeloAtivoEmCache vazio() {
+            return new ModeloAtivoEmCache(null, null, null);
+        }
+    }
 
     public MapeamentoConfig validar(String conteudo) {
         return validarModelo(parser.parse(conteudo));
@@ -64,7 +69,7 @@ public class ConfigService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ConfigVersaoEntity salvar(String conteudo) {
-        MapeamentoConfig config = validar(conteudo);
+        validar(conteudo);
 
         repository.bloquearAtivacao();
         Optional<ConfigVersaoEntity> anterior = repository.findByAtivaTrue();
@@ -94,28 +99,23 @@ public class ConfigService {
 
     // Consultas sem transação evitam mascarar falhas de conexão durante o rollback.
     public Optional<MapeamentoConfig> ativaComoModelo() {
-        Optional<ConfigVersaoRepository.VersaoAtiva> versaoAtiva = repository.findVersaoAtiva();
+        ModeloAtivoEmCache atual = cacheAtivo.get();
+        var versaoAtiva = repository.findVersaoAtiva(atual.id(), atual.versao());
         if (versaoAtiva.isEmpty()) {
-            cacheAtivo.set(null);
+            // Cada ausência recebe uma referência própria para o CAS detectar a invalidação.
+            cacheAtivo.compareAndSet(atual, ModeloAtivoEmCache.vazio());
             return Optional.empty();
         }
 
         ConfigVersaoRepository.VersaoAtiva ativa = versaoAtiva.get();
-        ModeloAtivoEmCache atual = cacheAtivo.get();
-        if (atual != null
-                && Objects.equals(atual.id(), ativa.id())
+        if (Objects.equals(atual.id(), ativa.id())
                 && Objects.equals(atual.versao(), ativa.versao())) {
             return Optional.of(atual.modelo());
         }
 
-        return repository.findByAtivaTrue().map(entidade -> {
-            MapeamentoConfig modelo = parser.parse(entidade.getConteudo());
-            if (entidade.getId() != null && entidade.getVersao() != null) {
-                var novo = new ModeloAtivoEmCache(entidade.getId(), entidade.getVersao(), modelo);
-                cacheAtivo.accumulateAndGet(novo, (anterior, candidato) ->
-                        anterior != null && anterior.id() > candidato.id() ? anterior : candidato);
-            }
-            return modelo;
-        });
+        MapeamentoConfig modelo = parser.parse(ativa.conteudo());
+        // Outra leitura pode ter atualizado o cache enquanto esta consulta estava em andamento.
+        cacheAtivo.compareAndSet(atual, new ModeloAtivoEmCache(ativa.id(), ativa.versao(), modelo));
+        return Optional.of(modelo);
     }
 }
