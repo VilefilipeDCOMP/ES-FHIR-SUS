@@ -622,12 +622,13 @@ describe('Integração de Workspace (App.tsx)', () => {
       expect(guia.queryByText(/Assistente externo|Pedir ajuda a um assistente de IA/i)).not.toBeInTheDocument();
       fireEvent.click(within(links).getByRole('link', { name: 'Caminhos e obrigatoriedade' }));
       expect(screen.getByRole('heading', { name: 'Caminhos e obrigatoriedade' })).toHaveFocus();
+      expect(within(links).getByRole('link', { name: 'Caminhos e obrigatoriedade' })).toHaveAttribute('aria-current', 'location');
 
       for (const tabela of guia.getAllByRole('table')) {
         expect(within(tabela).queryByRole('button', { name: /^Copiar/ })).not.toBeInTheDocument();
       }
       expect(guia.queryByRole('button', { name: 'Copiar $.identifier[0].value' })).not.toBeInTheDocument();
-      const transformacao = guia.getByText('Converter ou formatar valor (TRANSFORMACAO)', { selector: 'summary' });
+      const transformacao = guia.getByText('Converter ou formatar valor (TRANSFORMACAO)').closest('summary')!;
       fireEvent.click(transformacao);
       const catalogo = within(transformacao.closest('details')!);
       expect(catalogo.getAllByRole('heading', { level: 4 }).map((titulo) => titulo.textContent)).toEqual([
@@ -639,18 +640,58 @@ describe('Integração de Workspace (App.tsx)', () => {
       expect(catalogo.getByText('92.4')).toBeVisible();
       expect(catalogo.getByText('formatar_data(dd/MM/uuuu, uuuu-MM-dd)')).toBeVisible();
       expect(catalogo.getByText('"20260114 233000"')).toBeVisible();
-      expect(catalogo.queryByText(/data_para_iso|iso_para_data/)).not.toBeInTheDocument();
+      expect(catalogo.getByText(/zonaOrigem=America\/Fortaleza, zonaDestino=UTC/)).toBeVisible();
+      expect(catalogo.queryByText(/data_para_iso|iso_para_data|exige uma versão do motor compatível/i)).not.toBeInTheDocument();
 
-      fireEvent.click(guia.getByText('Fórmulas com JSONata', { selector: 'summary' }));
+      const jsonata = guia.getByText('Fórmulas com JSONata').closest('summary')!;
+      fireEvent.click(jsonata);
+      expect(guia.getByRole('link', { name: 'Experimentar no Try JSONata' })).toHaveAttribute('target', '_blank');
+      expect(guia.getByRole('link', { name: 'Documentação oficial do JSONata' })).toHaveAttribute('rel', 'noopener noreferrer');
+
+      const condicao = guia.getByText('Obrigatoriedade condicional (condicaoObrigatoriedade)').closest('summary')!;
+      fireEvent.click(condicao);
+      expect(condicao.closest('details')).toHaveTextContent(/2\.048 caracteres.*250 ms.*64 níveis/i);
+
+      const exemplos = guia.getByText('Exemplos JSON completos e tabela de erros').closest('summary')!;
+      fireEvent.click(exemplos);
+      for (const codigo of [
+        'CAMPO_OBRIGATORIO',
+        'CODIGO_SEM_EQUIVALENCIA',
+        'VALOR_INVALIDO',
+        'CONFIGURACAO_INVALIDA',
+        'DESTINO_CONFLITANTE',
+      ]) {
+        expect(within(exemplos.closest('details')!).getAllByText(codigo).length).toBeGreaterThan(0);
+      }
+
       fireEvent.click(guia.getByRole('button', { name: 'Copiar fórmula · decidir com se, então e senão' }));
       expect(clipboard).toHaveBeenLastCalledWith(expect.stringContaining('$exists($valor)'));
       fireEvent.click(guia.getByRole('button', { name: 'Copiar mapeamentoconfig de observation' }));
       expect(JSON.parse(clipboard.mock.lastCall![0]).mapeamentos[0].recurso).toBe('Observation');
       await waitFor(() => expect(guia.getAllByText('Copiado!')).toHaveLength(2));
+      await waitFor(() => expect(guia.queryByText('Copiado!')).not.toBeInTheDocument(), { timeout: 3500 });
     } finally {
       if (propriedade) Object.defineProperty(navigator, 'clipboard', propriedade);
       else Reflect.deleteProperty(navigator, 'clipboard');
     }
+  });
+
+  it('desabilita inversa quando origem é $ no RuleDrawer', async () => {
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*numeroPedido/i }));
+    const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.queryByText('Planejado')).not.toBeInTheDocument();
+
+    const inversa = drawer.getByRole('checkbox', { name: /Aplicar inversa automaticamente/i });
+    expect(inversa).toBeEnabled();
+    fireEvent.click(inversa);
+    expect(inversa).toBeChecked();
+
+    fireEvent.change(drawer.getByLabelText('Caminho de origem'), { target: { value: '$' } });
+    expect(inversa).toBeDisabled();
+    expect(inversa).not.toBeChecked();
   });
 
   it('gerencia domínios no rascunho, preserva as referências e exibe o guia', async () => {

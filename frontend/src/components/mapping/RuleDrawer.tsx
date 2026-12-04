@@ -473,6 +473,9 @@ export const RuleDrawer: React.FC<Props> = ({
                 onChange={(e) => {
                   setErroLocal(null);
                   setCaminhoOrigem(e.target.value);
+                  if (e.target.value.trim() === '$') {
+                    setAplicarInversa(false);
+                  }
                 }}
                 placeholder={exemploOrigemPlaceholder}
                 className="mapping-control w-full font-mono text-[13.5px]"
@@ -826,13 +829,18 @@ export const RuleDrawer: React.FC<Props> = ({
           <label className="flex items-start gap-2 text-slate-900">
             <input
               type="checkbox"
-              checked={aplicarInversa}
+              disabled={caminhoOrigem.trim() === '$'}
+              checked={caminhoOrigem.trim() !== '$' && aplicarInversa}
               onChange={(e) => setAplicarInversa(e.target.checked)}
-              className="mt-0.5 size-4 shrink-0 accent-blue-700"
+              className="mt-0.5 size-4 shrink-0 accent-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
             />
             <span>
               <span className="block font-semibold">Aplicar inversa automaticamente</span>
-              <span className="mapping-help block">Cria a regra no outro sentido quando a inversão é possível.</span>
+              <span className="mapping-help block">
+                {caminhoOrigem.trim() === '$'
+                  ? 'Indisponível quando a origem é o documento inteiro ($).'
+                  : 'Cria a regra no outro sentido quando a inversão é possível.'}
+              </span>
             </span>
           </label>
         )}
