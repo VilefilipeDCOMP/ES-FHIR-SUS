@@ -41,11 +41,12 @@ export async function safeParseJson<T>(res: Response): Promise<T | null> {
   }
 }
 
-function montarHeaders(comJson = false): Record<string, string> | undefined {
+function montarHeaders(comJson = false): Record<string, string> {
   const auth = obterCabecalhoAuth();
   const csrf = comJson ? obterTokenCsrf() : null;
-  if (!comJson && !auth) return undefined;
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
   if (comJson) headers['Content-Type'] = 'application/json';
   if (auth) headers.Authorization = auth;
   if (csrf) headers['X-XSRF-TOKEN'] = csrf;
@@ -173,8 +174,9 @@ function extrairConfigDeCorpo(body: unknown): MapeamentoConfig | null {
 
 export const httpMappingApi: MappingGateway = {
   async buscarConfiguracaoAtiva(): Promise<MapeamentoConfig> {
-    const headers = montarHeaders(false);
-    const res = await fetch(`${API_BASE}/ativa`, headers ? { headers } : undefined);
+    const res = await fetch(`${API_BASE}/ativa`, {
+      headers: montarHeaders(false),
+    });
     if (res.status === 401) {
       const body = await safeParseJson<unknown>(res);
       const msg = extrairMensagemErroAuth(body, 401);

@@ -211,17 +211,22 @@ export interface AuthGateway {
 const emAmbienteDeTeste = import.meta.env.MODE === 'test';
 const usarMock = emAmbienteDeTeste || import.meta.env.VITE_USE_MOCK_API === 'true';
 
+function montarHeadersAuth(cabecalho: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (cabecalho) headers.Authorization = cabecalho;
+  return headers;
+}
+
 export const httpAuthApi: AuthGateway = {
   modoAutenticacaoAtivo: !usarMock,
 
   async autenticar(usuario: string, senha: string): Promise<IdentidadeUsuario> {
     const cabecalho = codificarBasicAuth(usuario.trim(), senha);
     const res = await fetch(`${API_ROOT}/auth/me`, {
-      headers: {
-        Authorization: cabecalho,
-        Accept: 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
+      headers: montarHeadersAuth(cabecalho),
     });
 
     const body = await lerJsonSeguro<unknown>(res);
@@ -250,11 +255,7 @@ export const httpAuthApi: AuthGateway = {
     if (!cabecalho) return null;
 
     const res = await fetch(`${API_ROOT}/auth/me`, {
-      headers: {
-        Authorization: cabecalho,
-        Accept: 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
+      headers: montarHeadersAuth(cabecalho),
     });
 
     if (res.status === 401 || res.status === 403) {
@@ -283,12 +284,9 @@ export const httpAuthApi: AuthGateway = {
 
   async consultarAuditoria(): Promise<RegistroAuditoriaConfig[]> {
     const cabecalho = obterCabecalhoAuth();
-    const res = await fetch(
-      `${API_ROOT}/auditoria`,
-      cabecalho
-        ? { headers: { Authorization: cabecalho, Accept: 'application/json' } }
-        : { headers: { Accept: 'application/json' } }
-    );
+    const res = await fetch(`${API_ROOT}/auditoria`, {
+      headers: montarHeadersAuth(cabecalho),
+    });
 
     const body = await lerJsonSeguro<unknown>(res);
     if (res.status === 401) {

@@ -1,9 +1,15 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import backendConfigPadraoRaw from '../../../fhirsus/src/main/resources/mapeamento-p3-sintetico.json?raw';
+import backendConfigPadraoRaw from '../../../fhirsus/src/main/resources/mapeamento-mvp-sintetico.json?raw';
 import App from '../App';
 import {
+  CONFIG_INICIAL_SINTETICA,
+  EXEMPLOS_SINTETICOS,
+} from '../data/syntheticExamples';
+import {
   codificarBasicAuth,
+  definirCredencialBasic,
+  definirTokenCsrf,
   httpAuthApi,
   limparCredencialBasic,
   obterCabecalhoAuth,
@@ -105,7 +111,7 @@ describe('Autenticação HTTP Basic, CSRF e Auditoria por Papel (FE-03 / DB-01)'
     fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
 
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
     expect(screen.getByText('EDITOR')).toBeInTheDocument();
     expect(screen.getByText('editor')).toBeInTheDocument();
     expect(obterTokenCsrf()).toBe('csrf-token-editor-01');
@@ -127,6 +133,7 @@ describe('Autenticação HTTP Basic, CSRF e Auditoria por Papel (FE-03 / DB-01)'
         'Content-Type': 'application/json',
         Authorization: codificarBasicAuth('editor', 'senha-editor'),
         'X-XSRF-TOKEN': 'csrf-token-editor-01',
+        'X-Requested-With': 'XMLHttpRequest',
       },
     });
 
@@ -172,7 +179,7 @@ describe('Autenticação HTTP Basic, CSRF e Auditoria por Papel (FE-03 / DB-01)'
     fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-admin' } });
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
 
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
     expect(screen.getByText('ADMINISTRADOR')).toBeInTheDocument();
 
     // 5. ADMINISTRADOR consulta /api/auditoria e recebe 200 com a trilha
@@ -221,7 +228,7 @@ describe('Autenticação HTTP Basic, CSRF e Auditoria por Papel (FE-03 / DB-01)'
     fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
 
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
 
     fetchSpy.mockResolvedValueOnce(
       respostaOperationOutcome(401, 'login', 'Credenciais revogadas ou inválidas')
@@ -233,5 +240,83 @@ describe('Autenticação HTTP Basic, CSRF e Auditoria por Papel (FE-03 / DB-01)'
     ).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Credenciais revogadas ou inválidas');
     expect(obterCabecalhoAuth()).toBeNull();
+  });
+
+  it('envia X-Requested-With: XMLHttpRequest em todas as requisições da API para suprimir desafio Basic nativo', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    // Sem credenciais armazenadas: GET /api/config/ativa e GET /api/auditoria ainda enviam X-Requested-With
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 1, conteudo: backendConfigPadraoRaw }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    await httpMappingApi.buscarConfiguracaoAtiva();
+    await httpAuthApi.consultarAuditoria();
+
+    // Com sessão ativa: restaurarSessao, buscarConfiguracaoAtiva, validar, testar, salvar e consultarAuditoria
+    const basicHeader = codificarBasicAuth('administrador', 'senha-admin');
+    definirCredencialBasic(basicHeader);
+    definirTokenCsrf('csrf-token-xyz');
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'administrador', papel: 'ADMINISTRADOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-token-xyz' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 1, conteudo: backendConfigPadraoRaw }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ valida: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ valido: true, erros: [], resultado: {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    await httpAuthApi.restaurarSessao();
+    await httpMappingApi.buscarConfiguracaoAtiva();
+    await httpMappingApi.validarConfiguracao(CONFIG_INICIAL_SINTETICA);
+    await httpMappingApi.testarConversao({
+      config: CONFIG_INICIAL_SINTETICA,
+      recurso: 'ServiceRequest',
+      sentido: 'FHIR_PARA_LEGADO',
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.fhir,
+    });
+    await httpMappingApi.salvarConfiguracao(CONFIG_INICIAL_SINTETICA);
+    await httpAuthApi.consultarAuditoria();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(8);
+    for (const [, init] of fetchSpy.mock.calls) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get('X-Requested-With')).toBe('XMLHttpRequest');
+    }
   });
 });
