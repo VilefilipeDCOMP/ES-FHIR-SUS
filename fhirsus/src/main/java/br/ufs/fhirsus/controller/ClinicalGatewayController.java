@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.controller;
 
+import br.ufs.fhirsus.auditoria.TentativaTransmissao;
 import br.ufs.fhirsus.exception.InvalidPayloadException;
 import br.ufs.fhirsus.service.ClinicalOrchestratorService;
 import tools.jackson.databind.JsonNode;
@@ -8,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -48,6 +50,7 @@ public class ClinicalGatewayController {
     )
     public ResponseEntity<JsonNode> receberRequisicaoClinica(
             @RequestBody JsonNode payload,
+            @RequestAttribute(TentativaTransmissao.ATRIBUTO) TentativaTransmissao tentativa,
             @RequestHeader(value = "X-Simular-Falha-Lab", required = false, defaultValue = "false") boolean simularFalhaLab,
             @RequestHeader(value = "X-Simular-Delay-Lab-Ms", required = false, defaultValue = "0") long delayLabMs
     ) {
@@ -59,7 +62,8 @@ public class ClinicalGatewayController {
                     "O header X-Simular-Delay-Lab-Ms deve estar entre 0 e " + DELAY_MAXIMO_MS + " ms");
         }
 
-        JsonNode bundleResposta = orchestratorService.processarFluxoCompleto(payload, simularFalhaEfetivo, delayEfetivoMs);
+        JsonNode bundleResposta = orchestratorService.processarFluxoCompleto(
+                payload, simularFalhaEfetivo, delayEfetivoMs, tentativa);
         return ResponseEntity.ok(bundleResposta);
     }
 }

@@ -39,6 +39,8 @@ public class ConfigService {
         this.auditoria = auditoria;
     }
 
+    public record ConfiguracaoAtiva(Integer versao, MapeamentoConfig modelo) {}
+
     private record ModeloAtivoEmCache(Long id, Integer versao, MapeamentoConfig modelo) {
         private static ModeloAtivoEmCache vazio() {
             return new ModeloAtivoEmCache(null, null, null);
@@ -99,6 +101,10 @@ public class ConfigService {
 
     // Consultas sem transação evitam mascarar falhas de conexão durante o rollback.
     public Optional<MapeamentoConfig> ativaComoModelo() {
+        return ativaVersionada().map(ConfiguracaoAtiva::modelo);
+    }
+
+    public Optional<ConfiguracaoAtiva> ativaVersionada() {
         ModeloAtivoEmCache atual = cacheAtivo.get();
         var versaoAtiva = repository.findVersaoAtiva(atual.id(), atual.versao());
         if (versaoAtiva.isEmpty()) {
@@ -110,12 +116,12 @@ public class ConfigService {
         ConfigVersaoRepository.VersaoAtiva ativa = versaoAtiva.get();
         if (Objects.equals(atual.id(), ativa.id())
                 && Objects.equals(atual.versao(), ativa.versao())) {
-            return Optional.of(atual.modelo());
+            return Optional.of(new ConfiguracaoAtiva(ativa.versao(), atual.modelo()));
         }
 
         MapeamentoConfig modelo = parser.parse(ativa.conteudo());
         // Outra leitura pode ter atualizado o cache enquanto esta consulta estava em andamento.
         cacheAtivo.compareAndSet(atual, new ModeloAtivoEmCache(ativa.id(), ativa.versao(), modelo));
-        return Optional.of(modelo);
+        return Optional.of(new ConfiguracaoAtiva(ativa.versao(), modelo));
     }
 }

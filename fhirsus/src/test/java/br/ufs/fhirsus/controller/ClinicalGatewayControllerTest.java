@@ -1,6 +1,7 @@
 package br.ufs.fhirsus.controller;
 
 import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
+import br.ufs.fhirsus.auditoria.TentativaTransmissao;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
 import br.ufs.fhirsus.exception.GlobalExceptionHandler;
@@ -41,6 +42,8 @@ class ClinicalGatewayControllerTest {
         ClinicalGatewayController controller = new ClinicalGatewayController(service);
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .defaultRequest(post("/").requestAttr(TentativaTransmissao.ATRIBUTO,
+                        new TentativaTransmissao(ignorada -> {}, ignorada -> {})))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -317,6 +320,8 @@ class ClinicalGatewayControllerTest {
 
         ClinicalOrchestratorService service = new ClinicalOrchestratorService(validator, engine, clientDesabilitado);
         MockMvc mvcSemSimulacao = MockMvcBuilders.standaloneSetup(new ClinicalGatewayController(service, false))
+                .defaultRequest(post("/").requestAttr(TentativaTransmissao.ATRIBUTO,
+                        new TentativaTransmissao(ignorada -> {}, ignorada -> {})))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 

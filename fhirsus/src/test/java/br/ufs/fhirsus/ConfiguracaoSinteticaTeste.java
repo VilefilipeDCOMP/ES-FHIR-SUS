@@ -42,7 +42,9 @@ public final class ConfiguracaoSinteticaTeste {
 
     public static ConfigService servicoComConfiguracaoLegadaAtiva() {
         ConfigService service = mock(ConfigService.class);
-        when(service.ativaComoModelo()).thenReturn(Optional.of(new ConfigParser().parse(conteudoLegado())));
+        var modelo = new ConfigParser().parse(conteudoLegado());
+        when(service.ativaComoModelo()).thenReturn(Optional.of(modelo));
+        when(service.ativaVersionada()).thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, modelo)));
         return service;
     }
 }

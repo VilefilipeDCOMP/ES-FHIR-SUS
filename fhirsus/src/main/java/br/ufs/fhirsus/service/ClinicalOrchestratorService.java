@@ -1,5 +1,7 @@
 package br.ufs.fhirsus.service;
 
+import br.ufs.fhirsus.auditoria.TentativaTransmissao;
+import br.ufs.fhirsus.auditoria.TentativaTransmissao.Etapa;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.ConversionEngine;
 import br.ufs.fhirsus.exception.InvalidClinicalOutputException;
@@ -67,6 +69,12 @@ public class ClinicalOrchestratorService {
     }
 
     public ObjectNode processarFluxoCompleto(JsonNode payload, boolean simularFalhaRemota, long delaySimuladoMs) {
+        return processarFluxoCompleto(payload, simularFalhaRemota, delaySimuladoMs,
+                new TentativaTransmissao(ignorada -> {}, ignorada -> {}));
+    }
+
+    public ObjectNode processarFluxoCompleto(JsonNode payload, boolean simularFalhaRemota, long delaySimuladoMs,
+                                            TentativaTransmissao tentativa) {
         log.info("================================================================================");
         log.info(">>> [PIPELINE PIPES & FILTERS] INICIANDO PROCESSAMENTO DA REQUISICAO");
         log.info("================================================================================");
@@ -76,7 +84,11 @@ public class ClinicalOrchestratorService {
         log.info("[FILTRO 1 - VALIDACAO FHIR]: Entrada validada com sucesso!");
 
         // Filtro 2: Conversão FHIR -> Legado
-        MapeamentoConfig configuracao = conversionEngine.obterConfiguracaoAtiva();
+        tentativa.marcarEtapa(Etapa.CONFIGURACAO);
+        var ativa = conversionEngine.obterConfiguracaoVersionada();
+        tentativa.usarVersao(ativa.versao());
+        tentativa.marcarEtapa(Etapa.CONVERSAO_ENTRADA);
+        MapeamentoConfig configuracao = ativa.modelo();
         ObjectNode pedidoLegado = conversionEngine.converter(
                 input.serviceRequestNode(),
                 "ServiceRequest",
@@ -86,6 +98,7 @@ public class ClinicalOrchestratorService {
         log.info("[FILTRO 2 - CONVERSAO FHIR -> LEGADO (CT-02)]: Conversao concluida");
 
         // Filtro 3: Envio HTTP ao laboratório com timeout configurável
+        tentativa.prepararDespacho();
         log.info("[FILTRO 3 - DESPACHO HTTP AO LABORATORIO (CT-01 / RF016)]: Enviando via POST...");
         JsonNode respostaLab = labClient.enviarPedidoLegado(pedidoLegado, simularFalhaRemota, delaySimuladoMs);
         log.info("[FILTRO 3 - RESPOSTA RECEBIDA DO LAB]");
@@ -102,6 +115,7 @@ public class ClinicalOrchestratorService {
         }
 
         // Filtros 4 & 5: Conversão Legado -> FHIR e Composição do Bundle final
+        tentativa.marcarEtapa(Etapa.CONVERSAO_SAIDA);
         log.info("[FILTRO 4 - CONVERSAO LEGADO -> FHIR (CT-02)]: Transformando itens em Observation e DiagnosticReport");
         ObjectNode bundleFinal = montarBundleLaudoFinal(input, respostaLab, configuracao);
 
@@ -110,6 +124,7 @@ public class ClinicalOrchestratorService {
                 bundleFinal.path("entry").size());
 
         if (validadorFhir != null) {
+            tentativa.marcarEtapa(Etapa.VALIDACAO_SAIDA);
             var validacaoSaida = validadorFhir.validar(bundleFinal.toString(), "Bundle");
             if (!validacaoSaida.isSuccessful()) {
                 var erro = validacaoSaida.getMessages().stream()
@@ -125,6 +140,7 @@ public class ClinicalOrchestratorService {
             }
             log.info("[FILTRO 5 - CERTIFICACAO FHIR]: Bundle R4 collection certificado com sucesso pelo HAPI FHIR Validator!");
         }
+        tentativa.concluirSucesso();
         log.info("================================================================================");
         log.info(">>> [PIPELINE CONCLUIDO COM SUCESSO - DEVOLVENDO HTTP 200 A CLINICA]");
         log.info("================================================================================");

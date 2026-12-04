@@ -142,20 +142,21 @@ class FlywayMigrationTest {
     }
 
     @Test
-    void aplicouMigrationsV1AV3ComSucesso() {
+    void aplicouMigrationsV1AV4ComSucesso() {
         var info = flyway.info();
         var versoesAplicadas = Arrays.stream(info.applied())
                 .map(migracao -> migracao.getVersion().getVersion())
                 .toList();
-        assertEquals(List.of("1", "2", "3"), versoesAplicadas);
+        assertEquals(List.of("1", "2", "3", "4"), versoesAplicadas);
         assertEquals(0, info.pending().length);
 
         Integer tabelas = jdbc.queryForObject(
                 "select count(*) from information_schema.tables "
                         + "where table_schema = 'public' "
-                        + "and table_name in ('config_versao', 'auditoria_mapeamento', 'config_ativacao', 'usuario')",
+                        + "and table_name in ('config_versao', 'auditoria_mapeamento', 'config_ativacao', "
+                        + "'usuario', 'auditoria_transmissao')",
                 Integer.class);
-        assertEquals(4, tabelas);
+        assertEquals(5, tabelas);
 
         Integer indice = jdbc.queryForObject(
                 "select count(*) from information_schema.indexes "
