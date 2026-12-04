@@ -20,6 +20,7 @@ import {
   MAPEAMENTO_OBSERVATION_GUIA, OBSERVATION_FHIR_GUIA, OBSERVATION_LEGADO_GUIA,
 } from '../data/mappingGuideObservation';
 import { extrairCamposSimples } from '../utils/jsonIngest';
+import { AcessoNegadoError, NaoAutenticadoError } from '../services/authApi';
 import { SemConfigAtivaError, type MappingGateway } from '../services/mappingGateway';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
 import {
@@ -134,6 +135,29 @@ export function useMappingWorkspace(
           if (primeiroRecurso.toFHIR.length === 0 && primeiroRecurso.toLegado.length > 0) {
             setSentidoAtual('FHIR_PARA_LEGADO');
           }
+        }
+        if (err instanceof NaoAutenticadoError) {
+          return;
+        }
+        if (err instanceof AcessoNegadoError) {
+          setEstadoConexao('ERRO_CONSULTA');
+          setActiveConfig(CONFIG_VAZIA);
+          setDraftConfig(structuredClone(rascunhoPadrao));
+          setResultadoOperacao({
+            acao: 'VALIDAR',
+            sucesso: false,
+            timestamp: new Date().toISOString(),
+            mensagemResumo: 'Acesso negado pelo servidor ao consultar a configuração ativa.',
+            erros: [
+              {
+                local: 'Acesso negado (HTTP 403)',
+                motivo: err.message,
+                severidade: 'ERRO',
+              },
+            ],
+            avisos: [],
+          });
+          return;
         }
         if (err instanceof SemConfigAtivaError) {
           setEstadoConexao('SEM_CONFIG_ATIVA');

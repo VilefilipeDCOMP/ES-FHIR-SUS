@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { AppShell } from './components/layout/AppShell';
+import { AuditPanel } from './components/audit/AuditPanel';
+import { LoginScreen } from './components/auth/LoginScreen';
+import { AppShell, type SecaoPlataforma } from './components/layout/AppShell';
 import { DomainsTab } from './components/mapping/DomainsTab';
 import { JsonPreviewTab } from './components/mapping/JsonPreviewTab';
 import { LoadJsonModal } from './components/mapping/LoadJsonModal';
@@ -9,15 +11,17 @@ import { ResultCard } from './components/mapping/ResultCard';
 import { RuleDrawer } from './components/mapping/RuleDrawer';
 import { UnsavedChangesDialog } from './components/mapping/UnsavedChangesDialog';
 import { FHIR_CATALOG } from './data/fhirCatalog';
+import { useAuthSession } from './hooks/useAuthSession';
 import { useMappingWorkspace } from './hooks/useMappingWorkspace';
-import { mappingGateway } from './services/mappingGateway';
+import { authGateway, type AuthGateway } from './services/authApi';
+import { mappingGateway, type MappingGateway } from './services/mappingGateway';
 import {
   RECURSOS_OFICIAIS_FHIR,
   type RecursoFhir,
   type RegraCampo,
   type SentidoTipo,
 } from './types/domain';
-import type { AlvoNavegacaoErro } from './types/ui';
+import type { AlvoNavegacaoErro, IdentidadeUsuario } from './types/ui';
 import { obterRegrasDoSentido } from './utils/mappingValidation';
 
 interface RegraEmEdicaoContexto {
@@ -34,8 +38,59 @@ const ABAS = [
   ['GUIA', 'Guia do mapeamento'],
 ] as const;
 
-export function App() {
-  const ws = useMappingWorkspace(mappingGateway, FHIR_CATALOG);
+interface AppProps {
+  auth?: AuthGateway;
+  gateway?: MappingGateway;
+}
+
+export function App({ auth = authGateway, gateway = mappingGateway }: AppProps = {}) {
+  const sessao = useAuthSession(auth);
+
+  if (sessao.statusSessao === 'VERIFICANDO') {
+    return (
+      <div className="min-h-screen grid place-items-center bg-[#F8FAFC] p-6 text-sm font-medium text-slate-700">
+        Verificando credenciais...
+      </div>
+    );
+  }
+
+  if (sessao.statusSessao === 'DESAUTENTICADO') {
+    return (
+      <LoginScreen
+        erro={sessao.erroAuth}
+        carregando={sessao.autenticando}
+        onEntrar={sessao.entrar}
+        onLimparErro={sessao.limparErroAuth}
+      />
+    );
+  }
+
+  return (
+    <AuthenticatedWorkspace
+      key={sessao.identidade?.usuario ?? 'modo-demo'}
+      auth={auth}
+      gateway={gateway}
+      identidade={sessao.identidade}
+      onSair={sessao.statusSessao === 'AUTENTICADO' ? sessao.sair : undefined}
+    />
+  );
+}
+
+interface AuthenticatedWorkspaceProps {
+  auth: AuthGateway;
+  gateway: MappingGateway;
+  identidade: IdentidadeUsuario | null;
+  onSair?: () => void;
+}
+
+function AuthenticatedWorkspace({
+  auth,
+  gateway,
+  identidade,
+  onSair,
+}: AuthenticatedWorkspaceProps) {
+  const ws = useMappingWorkspace(gateway, FHIR_CATALOG);
+  const [secaoPlataforma, setSecaoPlataforma] = useState<SecaoPlataforma>('MAPEAMENTO');
   const [abaAtiva, setAbaAtiva] = useState<(typeof ABAS)[number][0]>('CAMPOS');
   const [modalJsonAberto, setModalJsonAberto] = useState(false);
   const [edicaoAtual, setEdicaoAtual] = useState<RegraEmEdicaoContexto | null>(null);
@@ -112,7 +167,19 @@ export function App() {
   };
 
   return (
-    <AppShell>
+    <AppShell
+      secaoAtiva={secaoPlataforma}
+      onSelecionarSecao={(novaSecao) => {
+        setEdicaoAtual(null);
+        setSecaoPlataforma(novaSecao);
+      }}
+      identidade={identidade}
+      onSair={onSair}
+    >
+      {secaoPlataforma === 'AUDITORIA' ? (
+        <AuditPanel gateway={auth} identidade={identidade} />
+      ) : (
+        <>
       <header
         ref={barraContextoRef}
         className="mapping-context-bar sticky top-0 z-20 -mx-4 flex flex-col gap-1.5 border-b border-slate-200 bg-white px-3 py-2 shadow-[0_2px_6px_rgba(15,23,42,0.05)] sm:-mx-6 sm:gap-2 sm:px-6"
@@ -348,6 +415,8 @@ export function App() {
         onConfirmarDescarte={ws.confirmarTrocaDescartandoRascunho}
         onCancelar={ws.cancelarTrocaRecurso}
       />
+        </>
+      )}
     </AppShell>
   );
 }
