@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.exception;
 
+import br.ufs.fhirsus.auditoria.AuditoriaTransmissaoIndisponivelException;
 import br.ufs.fhirsus.controller.ClinicalGatewayController;
 import br.ufs.fhirsus.dto.fhir.OperationOutcomeDto;
 import br.ufs.fhirsus.map.FalhaConversao;
@@ -86,6 +87,19 @@ public class GlobalExceptionHandler {
         OperationOutcomeDto outcome = OperationOutcomeDto.of(
                 "error", tipo, "[" + motivo + "] " + ex.getMessage(), null);
         return ResponseEntity.status(status).body(outcome);
+    }
+
+    @ExceptionHandler(AuditoriaTransmissaoIndisponivelException.class)
+    public ResponseEntity<OperationOutcomeDto> handleAuditoriaTransmissaoIndisponivel(
+            AuditoriaTransmissaoIndisponivelException falha) {
+        if (falha.momento() == AuditoriaTransmissaoIndisponivelException.Momento.DESFECHO) {
+            var outcome = OperationOutcomeDto.of("error", "exception",
+                    "[AUDITORIA_INDISPONIVEL] Não foi possível gravar o desfecho da transmissão.", null);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(outcome);
+        }
+        var outcome = OperationOutcomeDto.of("error", "transient",
+                "[AUDITORIA_INDISPONIVEL] Não foi possível registrar a transmissão antes do envio.", null);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(outcome);
     }
 
     @ExceptionHandler(InvalidClinicalOutputException.class)

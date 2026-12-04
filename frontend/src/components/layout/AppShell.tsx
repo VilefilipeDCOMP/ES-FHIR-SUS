@@ -82,16 +82,6 @@ export const AppShell: React.FC<Props> = ({
               Mapeamento
             </a>
           )}
-
-          <div
-            aria-disabled="true"
-            className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-slate-300 cursor-not-allowed select-none"
-          >
-            <span>Credenciais</span>
-            <span className="rounded bg-white/12 px-1.5 py-0.5 text-[13px] font-medium text-slate-200">
-              em breve
-            </span>
-          </div>
         </nav>
       </aside>
 

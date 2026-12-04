@@ -4,6 +4,7 @@ import br.ufs.fhirsus.config.entity.AuditoriaMapeamentoEntity;
 import br.ufs.fhirsus.config.entity.ConfigVersaoEntity;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.service.ConfigService;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +59,14 @@ public class ConfigController {
         return service.versoes().stream().map(ConfigController::resumo).toList();
     }
 
+    @PostMapping("/config/versoes/{versao}/reativar")
+    public ResponseEntity<Map<String, Object>> reativar(@PathVariable int versao) {
+        return service.reativar(versao)
+                .map(v -> ResponseEntity.ok(resumo(v)))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                        "erro", "VERSAO_NAO_ENCONTRADA", "mensagem", "Versão de configuração não encontrada")));
+    }
+
     @GetMapping("/auditoria")
     public List<Map<String, Object>> auditoria() {
         return auditoriaRepository.findAllByOrderByIdDesc().stream().map(ConfigController::resumo).toList();
@@ -75,7 +84,7 @@ public class ConfigController {
 
     private static Map<String, Object> resumo(AuditoriaMapeamentoEntity a) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("datahora", a.getDatahora().toString());
+        m.put("datahora", a.getDatahora().toInstant(ZoneOffset.UTC).toString());
         m.put("versaoAtual", a.getVersaoAtual());
         m.put("versaoAnterior", a.getVersaoAnterior());
         m.put("responsavel", a.getResponsavel());

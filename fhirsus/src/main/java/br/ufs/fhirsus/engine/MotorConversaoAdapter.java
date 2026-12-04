@@ -3,6 +3,7 @@ package br.ufs.fhirsus.engine;
 import br.ufs.fhirsus.config.domain.ConfigInvalidaException;
 import br.ufs.fhirsus.config.domain.ConfigSintaxeException;
 import br.ufs.fhirsus.config.service.ConfigService;
+import br.ufs.fhirsus.config.service.ConfigService.ConfiguracaoAtiva;
 import br.ufs.fhirsus.exception.ConfiguracaoConversaoIndisponivelException;
 import br.ufs.fhirsus.map.MapeamentoConfig;
 import br.ufs.fhirsus.map.MotorConversao;
@@ -20,6 +21,8 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Adaptador de integração oficial (CT-02 / ADR09) que conecta o pipeline do Gateway
@@ -125,8 +128,17 @@ public class MotorConversaoAdapter implements ConversionEngine {
 
     @Override
     public MapeamentoConfig obterConfiguracaoAtiva() {
+        return exigirAtiva(configService::ativaComoModelo);
+    }
+
+    @Override
+    public ConfiguracaoAtiva obterConfiguracaoVersionada() {
+        return exigirAtiva(configService::ativaVersionada);
+    }
+
+    private static <T> T exigirAtiva(Supplier<Optional<T>> consultar) {
         try {
-            return configService.ativaComoModelo()
+            return consultar.get()
                     .orElseThrow(ConfiguracaoConversaoIndisponivelException::semConfiguracaoAtiva);
         } catch (DataAccessException | TransactionException | PersistenceException falha) {
             log.warn("[MOTOR ADAPTER] Falha ao consultar configuração ativa ({}).", falha.getClass().getSimpleName());

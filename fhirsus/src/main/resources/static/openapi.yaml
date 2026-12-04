@@ -155,7 +155,7 @@ paths:
               type: object
       responses:
         '200':
-          description: Configuração válida (`{"valida": true}`).
+          description: 'Configuração válida (`{"valida": true}`).'
           content:
             application/json:
               schema:
@@ -240,6 +240,48 @@ paths:
                 items:
                   $ref: '#/components/schemas/ConfigVersaoResumo'
 
+  /api/config/versoes/{versao}/reativar:
+    post:
+      summary: Reativar uma versão histórica de configuração
+      description: >-
+        Administradores e editores autenticados podem reativar uma versão existente. O servidor
+        revalida a configuração e registra a troca na auditoria. Se a versão já estiver ativa,
+        retorna seu resumo e mantém o histórico de ativações.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: versao
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+        - name: X-XSRF-TOKEN
+          in: header
+          required: true
+          description: Token retornado por GET /api/auth/me, enviado junto com o cookie XSRF-TOKEN.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Resumo da versão ativa, com os dados de criação originais.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigVersaoResumo'
+        '400':
+          description: Número de versão inválido ou configuração histórica com sintaxe inválida.
+        '401':
+          description: Credenciais ausentes ou inválidas.
+        '403':
+          description: Acesso negado ou token CSRF ausente ou inválido.
+        '404':
+          description: Versão inexistente (VERSAO_NAO_ENCONTRADA).
+        '422':
+          description: A configuração histórica não passa na validação atual (CONFIG_INVALIDA).
+        '500':
+          description: A operação falhou e a versão ativa anterior foi preservada.
+
   /api/auditoria:
     get:
       summary: Consultar trilha de auditoria das ativações de configuração
@@ -254,6 +296,10 @@ paths:
                   type: object
 
 components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
   schemas:
     HealthStatus:
       type: object
@@ -487,4 +533,4 @@ components:
                 example: CAMPO_OBRIGATORIO
               mensagem:
                 type: string
-                example: CAMPO_OBRIGATORIO: Campo obrigatório ausente
+                example: 'CAMPO_OBRIGATORIO: Campo obrigatório ausente'

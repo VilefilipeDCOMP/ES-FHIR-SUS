@@ -146,6 +146,25 @@ class ConfigServiceTest {
     }
 
     @Test
+    void falhaNaAuditoriaDaReativacaoPreservaAVersaoAtiva() {
+        var antiga = service.salvar(Fixtures.ler("config-valida.json"));
+        var atual = service.salvar(ConfiguracaoSinteticaTeste.conteudo());
+        var modeloAntes = service.ativaComoModelo().orElseThrow();
+
+        AuditoriaService alvo = AopTestUtils.getUltimateTargetObject(auditoriaService);
+        doThrow(new IllegalStateException("falha simulada na auditoria"))
+                .when(alvo).registrar(antiga.getVersao(), atual.getVersao());
+
+        assertThrows(IllegalStateException.class, () -> service.reativar(antiga.getVersao()));
+
+        assertEquals(2, configRepo.count());
+        assertEquals(2, auditoriaRepo.count());
+        assertEquals(atual.getId(), configRepo.findByAtivaTrue().orElseThrow().getId());
+        assertFalse(configRepo.findById(antiga.getId()).orElseThrow().isAtiva());
+        assertSame(modeloAntes, service.ativaComoModelo().orElseThrow());
+    }
+
+    @Test
     void reutilizaModeloEmCacheNaMesmaVersaoEAtualizaImediatamenteNaTroca() {
         assertTrue(service.ativaComoModelo().isEmpty());
 
@@ -163,10 +182,9 @@ class ConfigServiceTest {
         assertSame(v2Primeira, v2Segunda);
         assertEquals(8, v2Primeira.mapeamentos().size());
 
-        entidadeV2.setAtiva(false);
-        configRepo.saveAndFlush(entidadeV2);
-        entidadeV1.setAtiva(true);
-        configRepo.saveAndFlush(entidadeV1);
+        var reativada = service.reativar(entidadeV1.getVersao()).orElseThrow();
+        assertEquals(entidadeV1.getId(), reativada.getId());
+        assertEquals(2, configRepo.count());
 
         var v1Reativada = service.ativaComoModelo().orElseThrow();
         assertTrue(entidadeV1.getId() < entidadeV2.getId());
