@@ -307,9 +307,9 @@ class ClinicalOrchestratorServiceTest {
         var orquestrador = new ClinicalOrchestratorService(new ServiceRequestValidator(), engine, labClient);
 
         JsonNode observation = orquestrador.processarFluxoCompleto(pedido).at("/entry/1/resource");
-        assertEquals("Reagente", observation.path("valueString").asText());
-        assertFalse(observation.has("valueBoolean"));
+        assertTrue(observation.path("valueBoolean").asBoolean());
         assertFalse(observation.has("valueInteger"));
+        assertFalse(observation.has("valueString"));
     }
 
     @Test
@@ -453,5 +453,65 @@ class ClinicalOrchestratorServiceTest {
         assertFalse(basedOn.has("reference"));
         assertEquals("https://clinica.example/identificadores/pedidos", basedOn.at("/identifier/system").asText());
         assertEquals("PED-001", basedOn.at("/identifier/value").asText());
+    }
+
+    @Test
+    @DisplayName("Issue 02: Deve preservar valueQuantity (value e unit) gerada pelo motor a partir de string decimal")
+    void devePreservarValueQuantityGeradaPeloMotorAPartirDeStringDecimal() {
+        ConversionEngine engine = mock(ConversionEngine.class);
+        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
+                .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport").put("status", "final"));
+        ObjectNode obsMotor = mapper.createObjectNode();
+        obsMotor.putObject("valueQuantity").put("value", 92.4).put("unit", "mg/dL");
+        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
+                .thenReturn(obsMotor);
+
+        ObjectNode laudo = mapper.createObjectNode();
+        laudo.put("status_execucao", "CONCLUIDO");
+        laudo.put("codigo_pedido", "PED-001");
+        laudo.putArray("laudo_itens").addObject()
+                .put("codigo_analise", "EXAME-001")
+                .put("resultado", "92,4");
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenReturn(laudo);
+
+        JsonNode pedido = mapper.readTree("""
+                {"resourceType":"ServiceRequest","id":"ped-1","code":{"coding":[{"code":"EXAME-001"}]}}
+                """);
+        var orquestrador = new ClinicalOrchestratorService(new ServiceRequestValidator(), engine, labClient);
+
+        JsonNode obs = orquestrador.processarFluxoCompleto(pedido).at("/entry/1/resource");
+        assertEquals(92.4, obs.at("/valueQuantity/value").asDouble());
+        assertEquals("mg/dL", obs.at("/valueQuantity/unit").asText());
+        assertFalse(obs.has("valueString"));
+    }
+
+    @Test
+    @DisplayName("Issue 02: Deve preservar valueCodeableConcept gerado pelo motor quando alias textual está presente")
+    void devePreservarValueCodeableConceptGeradoPeloMotorQuandoAliasTextualEstaPresente() {
+        ConversionEngine engine = mock(ConversionEngine.class);
+        when(engine.converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any()))
+                .thenReturn(mapper.createObjectNode().put("resourceType", "DiagnosticReport").put("status", "final"));
+        ObjectNode obsMotor = mapper.createObjectNode();
+        obsMotor.putObject("valueCodeableConcept").putArray("coding").addObject().put("code", "positive");
+        when(engine.converter(any(), eq("Observation"), eq(SentidoConversao.TO_FHIR), any()))
+                .thenReturn(obsMotor);
+
+        ObjectNode laudo = mapper.createObjectNode();
+        laudo.put("status_execucao", "CONCLUIDO");
+        laudo.put("codigo_pedido", "PED-001");
+        laudo.putArray("laudo_itens").addObject()
+                .put("codigo_analise", "EXAME-001")
+                .put("resultado", "P");
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenReturn(laudo);
+
+        JsonNode pedido = mapper.readTree("""
+                {"resourceType":"ServiceRequest","id":"ped-1","code":{"coding":[{"code":"EXAME-001"}]}}
+                """);
+        var orquestrador = new ClinicalOrchestratorService(new ServiceRequestValidator(), engine, labClient);
+
+        JsonNode obs = orquestrador.processarFluxoCompleto(pedido).at("/entry/1/resource");
+        assertEquals("positive", obs.at("/valueCodeableConcept/coding/0/code").asText());
+        assertFalse(obs.has("valueString"));
+        assertFalse(obs.has("valueQuantity"));
     }
 }

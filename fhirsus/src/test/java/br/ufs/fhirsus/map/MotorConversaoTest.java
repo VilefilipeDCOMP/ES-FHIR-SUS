@@ -425,6 +425,44 @@ class MotorConversaoTest {
         assertEquals(esperadoDepois, resultadoDepois);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void aceitaDiretaComParametroVazioOuEmBranco(String parametro) {
+        // Arrange
+        var configuracao = config(new RegraCampo("$.codigo", "codigo", DIRETA, parametro, true));
+        var entrada = JSON.readTree("""
+                {"codigo":"PAC-001"}
+                """);
+        var esperado = JSON.readTree("""
+                {"codigo":"PAC-001"}
+                """);
+
+        // Act
+        var resultado = motor.converter(entrada, "Patient", TO_LEGADO, configuracao);
+
+        // Assert
+        relatorio.conversao(entrada, esperado, resultado);
+        assertEquals(esperado, resultado);
+    }
+
+    @Test
+    void rejeitaDiretaComParametroPreenchido() {
+        // Arrange
+        var configuracao = config(new RegraCampo("$.codigo", "codigo", DIRETA, "x", true));
+        var entrada = JSON.readTree("""
+                {"codigo":"PAC-001"}
+                """);
+
+        // Act
+        var falha = assertThrows(FalhaConversao.class,
+                () -> motor.converter(entrada, "Patient", TO_LEGADO, configuracao));
+
+        // Assert
+        relatorio.falha(entrada, CONFIGURACAO_INVALIDA, "codigo", falha);
+        assertEquals(CONFIGURACAO_INVALIDA, falha.getCodigo());
+        assertEquals("codigo", falha.getCaminho());
+    }
+
     private MapeamentoConfig config(RegraCampo... regras) {
         return new MapeamentoConfig(List.of(new Mapeamento("Patient", List.of(regras), List.of())), List.of());
     }

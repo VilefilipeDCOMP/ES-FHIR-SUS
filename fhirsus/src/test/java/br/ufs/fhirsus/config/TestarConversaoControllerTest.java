@@ -302,6 +302,24 @@ class TestarConversaoControllerTest {
                 .andExpect(jsonPath("$.erro").value("REQUISICAO_INVALIDA"))
                 .andExpect(jsonPath("$.detalhes[0].caminho").value("sentido"));
 
+        mvc.perform(post("/api/config/testar").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("CONFIG_SINTAXE"))
+                .andExpect(jsonPath("$.mensagem").value("Conteúdo vazio"));
+
+        mvc.perform(post("/api/config/testar").contentType(MediaType.APPLICATION_JSON).content(new byte[0]))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("CONFIG_SINTAXE"))
+                .andExpect(jsonPath("$.mensagem").value("Conteúdo vazio"));
+
+        ObjectNode exemploAcimaDoLimite = JSON.createObjectNode();
+        exemploAcimaDoLimite.put("payload", "x".repeat(1_000_001));
+        mvc.perform(post("/api/config/testar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(montarRequisicao(configMvpNode, "Patient", "FHIR_PARA_LEGADO", exemploAcimaDoLimite)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("CONFIG_SINTAXE"));
+
         verifyNoInteractions(configRepo, auditoriaRepo, auditoriaService, labLegacyClient);
         mvc.perform(get("/api/config/ativa"))
                 .andExpect(status().isOk())

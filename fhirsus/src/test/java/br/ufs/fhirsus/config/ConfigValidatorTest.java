@@ -4,8 +4,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import br.ufs.fhirsus.config.domain.ConfigParser;
 import br.ufs.fhirsus.config.domain.ConfigValidator;
+import br.ufs.fhirsus.map.DominioValores;
+import br.ufs.fhirsus.map.Mapeamento;
+import br.ufs.fhirsus.map.MapeamentoConfig;
+import br.ufs.fhirsus.map.RegraCampo;
+import br.ufs.fhirsus.map.TipoConversao;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -41,6 +49,17 @@ class ConfigValidatorTest {
         var erros = validator.validar(parser.parse(json));
         assertTrue(erros.stream().anyMatch(e -> e.mensagem().contains("vazio em DIRETA")));
         assertTrue(erros.stream().anyMatch(e -> e.caminho().endsWith(".tipoConversao")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void aceitaDiretaComParametroVazioOuEmBranco(String parametro) {
+        var json = """
+            {"mapeamentos":[{"recurso":"Patient","toFHIR":[
+              {"caminhoOrigem":"$.a","caminhoDestino":"gender","tipoConversao":"DIRETA","parametroConversao":"%s","obrigatorio":true}]}]}
+            """.formatted(parametro);
+        var erros = validator.validar(parser.parse(json));
+        assertTrue(erros.isEmpty(), erros.toString());
     }
 
     @Test
@@ -172,5 +191,43 @@ class ConfigValidatorTest {
         assertTrue(erros.stream().anyMatch(e -> e.caminho().equals("mapeamentos[0].toFHIR[2].condicaoObrigatoriedade")));
         assertTrue(erros.stream().anyMatch(e -> e.caminho().equals("mapeamentos[0].toFHIR[3].condicaoObrigatoriedade")));
         assertTrue(erros.stream().anyMatch(e -> e.caminho().equals("mapeamentos[0].toFHIR[4].condicaoObrigatoriedade")));
+    }
+
+    @Test
+    void rejeitaEquivalenciaComChaveOuValorNuloOuEmBrancoNoJson() {
+        var json = """
+            {
+              "dominios": [
+                { "nome": "sexo", "equivalencia": { "M": null, "F": "   ", "": "other", "  ": "unknown" } }
+              ],
+              "mapeamentos": [
+                { "recurso": "Patient", "toFHIR": [
+                  { "caminhoOrigem": "$.sexo", "caminhoDestino": "gender", "tipoConversao": "DOMINIO", "parametroConversao": "sexo", "obrigatorio": true }
+                ] }
+              ]
+            }
+            """;
+        var erros = validator.validar(parser.parse(json));
+        assertEquals(4, erros.size(), erros.toString());
+        assertTrue(erros.stream().anyMatch(e -> e.caminho().equals("dominios[0].equivalencia.M")));
+        assertTrue(erros.stream().anyMatch(e -> e.caminho().equals("dominios[0].equivalencia.F")));
+        assertEquals(2, erros.stream().filter(e -> e.caminho().equals("dominios[0].equivalencia")).count());
+    }
+
+    @Test
+    void rejeitaEquivalenciaComChaveNulaSemLancarNullPointerException() {
+        Map<String, String> equivalencia = new HashMap<>();
+        equivalencia.put(null, "male");
+        equivalencia.put("F", null);
+        var dominio = assertDoesNotThrow(() -> new DominioValores("sexo", equivalencia));
+        var regra = new RegraCampo("$.sexo", "gender", TipoConversao.DOMINIO, "sexo", true, null);
+        var config = new MapeamentoConfig(
+                List.of(new Mapeamento("Patient", List.of(), List.of(regra))),
+                List.of(dominio));
+
+        var erros = validator.validar(config);
+        assertEquals(2, erros.size(), erros.toString());
+        assertTrue(erros.stream().anyMatch(e -> e.caminho().equals("dominios[0].equivalencia")));
+        assertTrue(erros.stream().anyMatch(e -> e.caminho().equals("dominios[0].equivalencia.F")));
     }
 }

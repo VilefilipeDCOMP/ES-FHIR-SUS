@@ -233,6 +233,7 @@ export const httpMappingApi: MappingGateway = {
         return {
           ...sim,
           avisos: [
+            ...(Array.isArray(sim.avisos) ? sim.avisos : []),
             {
               local: 'Prévia de Conversão Local',
               motivo:

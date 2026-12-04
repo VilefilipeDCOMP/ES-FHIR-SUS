@@ -136,8 +136,8 @@ public final class MotorConversao {
         String parametro = regra.getParametroConversao();
         return switch (regra.getTipoConversao()) {
             case DIRETA -> {
-                if (parametro != null) {
-                    throw parametroInvalido(regra, "DIRETA exige parametroConversao nulo.");
+                if (parametro != null && !parametro.isBlank()) {
+                    throw parametroInvalido(regra, "DIRETA exige parametroConversao vazio ou nulo.");
                 }
                 yield compilada.origem().ler(payload);
             }

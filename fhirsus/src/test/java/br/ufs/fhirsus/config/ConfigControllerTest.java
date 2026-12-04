@@ -1,5 +1,7 @@
 package br.ufs.fhirsus.config;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -7,15 +9,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
+import br.ufs.fhirsus.config.web.ApiExceptionHandler;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpInputMessage;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.context.request.ServletWebRequest;
 
 @SpringBootTest
 class ConfigControllerTest {
@@ -93,7 +104,59 @@ class ConfigControllerTest {
     @ValueSource(strings = {"/api/config", "/api/config/validar", "/api/config/testar"})
     void corpoAusenteRetorna400(String rota) throws Exception {
         mvc.perform(post(rota).contentType("application/json"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("CONFIG_SINTAXE"))
+                .andExpect(jsonPath("$.mensagem").isNotEmpty());
+
+        mvc.perform(post(rota).contentType("application/json").content(new byte[0]))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.erro").value("CONFIG_SINTAXE"))
+                .andExpect(jsonPath("$.mensagem").isNotEmpty());
+    }
+
+    @Test
+    void httpMessageNotReadableRetorna400ComConfigSintaxe() {
+        var handler = new ApiExceptionHandler() {
+            ResponseEntity<Object> chamar(HttpMessageNotReadableException ex) {
+                return handleHttpMessageNotReadable(
+                        ex, HttpHeaders.EMPTY, HttpStatus.BAD_REQUEST,
+                        new ServletWebRequest(new MockHttpServletRequest()));
+            }
+        };
+        var ex = new HttpMessageNotReadableException("Corpo ausente", (HttpInputMessage) null);
+        var resposta = handler.chamar(ex);
+
+        assertEquals(HttpStatus.BAD_REQUEST, resposta.getStatusCode());
+        @SuppressWarnings("unchecked")
+        var body = (Map<String, Object>) resposta.getBody();
+        assertNotNull(body);
+        assertEquals("CONFIG_SINTAXE", body.get("erro"));
+        assertNotNull(body.get("mensagem"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/config", "/api/config/validar"})
+    void rejeitaDominioComEquivalenciaNulaOuEmBrancoCom422(String rota) throws Exception {
+        var jsonInvalido = """
+            {
+              "dominios": [
+                { "nome": "sexo", "equivalencia": { "M": null, "F": "   ", "": "other" } }
+              ],
+              "mapeamentos": [
+                { "recurso": "Patient", "toFHIR": [
+                  { "caminhoOrigem": "$.sexo", "caminhoDestino": "gender", "tipoConversao": "DOMINIO", "parametroConversao": "sexo", "obrigatorio": true }
+                ] }
+              ]
+            }
+            """;
+
+        mvc.perform(post(rota).contentType("application/json").content(jsonInvalido))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.erro").value("CONFIG_INVALIDA"))
+                .andExpect(jsonPath("$.detalhes.length()").value(3))
+                .andExpect(jsonPath("$.detalhes[0].caminho").value("dominios[0].equivalencia.M"))
+                .andExpect(jsonPath("$.detalhes[1].caminho").value("dominios[0].equivalencia.F"))
+                .andExpect(jsonPath("$.detalhes[2].caminho").value("dominios[0].equivalencia"));
     }
 
     @Test

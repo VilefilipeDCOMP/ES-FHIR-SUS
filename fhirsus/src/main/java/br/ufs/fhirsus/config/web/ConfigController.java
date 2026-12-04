@@ -24,19 +24,19 @@ public class ConfigController {
     }
 
     @PostMapping(value = "/config", consumes = "*/*")
-    public ResponseEntity<Map<String, Object>> salvar(@RequestBody String corpo) {
+    public ResponseEntity<Map<String, Object>> salvar(@RequestBody(required = false) String corpo) {
         ConfigVersaoEntity v = service.salvar(corpo);
         return ResponseEntity.status(HttpStatus.CREATED).body(resumo(v));
     }
 
     @PostMapping(value = "/config/validar", consumes = "*/*")
-    public Map<String, Object> validar(@RequestBody String corpo) {
+    public Map<String, Object> validar(@RequestBody(required = false) String corpo) {
         service.validar(corpo);
         return Map.of("valida", true);
     }
 
     @PostMapping(value = "/config/testar", consumes = "*/*")
-    public Map<String, Object> testar(@RequestBody String corpo) {
+    public Map<String, Object> testar(@RequestBody(required = false) String corpo) {
         Map<String, Object> resposta = new LinkedHashMap<>();
         resposta.put("valido", true);
         resposta.put("erros", List.of());

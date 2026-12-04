@@ -346,6 +346,28 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
         assertThat(json.readTree(healthActuator.body()).path("status").asText()).isEqualTo("UP");
     }
 
+    @Test
+    void deveProcessarFluxoClinicoComMapeamentoMvpSinteticoAtivoContraMockDoLaboratorio() throws Exception {
+        String configMvp = lerFixture("mapeamento-mvp-sintetico.json");
+        HttpResponse<String> salvamento = postJson("/api/config", configMvp, JSON_MEDIA_TYPE);
+        assertThat(salvamento.statusCode()).isEqualTo(201);
+
+        String pedidoMvp = lerFixture("fixtures/solicitacao-bundle-entrada.json");
+        HttpResponse<String> resposta = postJson("/api/v1/clinical/requests", pedidoMvp, FHIR_JSON);
+
+        assertThat(resposta.statusCode()).as("Corpo recebido: %s", resposta.body()).isEqualTo(200);
+        var validacao = validador.validar(resposta.body(), "Bundle");
+        assertThat(validacao.isSuccessful())
+                .withFailMessage("Validação FHIR R4: %s", validacao.getMessages())
+                .isTrue();
+
+        JsonNode bundle = json.readTree(resposta.body());
+        assertThat(bundle.path("resourceType").asText()).isEqualTo("Bundle");
+        assertThat(bundle.path("type").asText()).isEqualTo("collection");
+        assertThat(bundle.at("/entry/0/resource/resourceType").asText()).isEqualTo("DiagnosticReport");
+        assertThat(bundle.at("/entry/1/resource/resourceType").asText()).isEqualTo("Observation");
+    }
+
     private int ativarConfiguracao(String configuracao) throws IOException, InterruptedException {
         HttpResponse<String> resposta = postJson("/api/config", configuracao, JSON_MEDIA_TYPE);
         assertThat(resposta.statusCode()).as("Corpo recebido: %s", resposta.body()).isEqualTo(201);
