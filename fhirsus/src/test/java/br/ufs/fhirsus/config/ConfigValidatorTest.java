@@ -119,6 +119,12 @@ class ConfigValidatorTest {
         " para_decimal ",
         "formatar_data(uuuu-MM-dd, dd/MM/uuuu)",
         "formatar_data(dd/MM/yyyy G, uuuu-MM-dd)",
+        "formatar_data(uuuuMMdd[ HHmmss], dd/MM/uuuu[ HH:mm:ssXXX], UTC)",
+        "formatar_data(uuuu-LL-dd, dd/MM/uuuu)",
+        "formatar_data(uuuu-DDD, dd/MM/uuuu)",
+        "formatar_data(YYYY-'W'ww-e, uuuu-MM-dd)",
+        "formatar_data(YYYY-'W'ww-E, uuuu-MM-dd)",
+        "formatar_data(uuuu-MM-dd hh:mm B, uuuu-MM-dd HH:mm)",
         "formatar_data(FHIR_DATE_TIME, uuuuMMdd HHmmss, zonaDestino=America/Fortaleza)",
         "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)"
     })
@@ -145,7 +151,17 @@ class ConfigValidatorTest {
         "formatar_data(dd/MM/yyyy, uuuu-MM-dd)",
         "formatar_data(uuuu-MM-dd, dd/MM/yyyy)",
         "formatar_data(uuuuMMdd, dd/MM/uuuu, UTC)",
-        "formatar_data(uuuuMMdd, dd/MM/uuuu, zonaDestino=UTC)"
+        "formatar_data(uuuuMMdd, dd/MM/uuuu, zonaDestino=UTC)",
+        "formatar_data(uuuu-dd, dd/MM/uuuu)",
+        "formatar_data(YYYY-MM-dd, uuuu-MM-dd)",
+        "formatar_data(uuuu-MM-EEE, uuuu-MM-dd)",
+        "formatar_data([uuuu]-MM-dd, dd/MM/uuuu)",
+        "formatar_data(uuuu-[MM]-dd, dd/MM/uuuu)",
+        "formatar_data(uuuu-MM-[dd], dd/MM/uuuu)",
+        "formatar_data([yyyy G]-MM-dd, dd/MM/uuuu)",
+        "formatar_data(uuuu-MM-dd B, uuuu-MM-dd HH:mm)",
+        "formatar_data(uuuu-MM-dd, uuuu-MM-dd B)",
+        "formatar_data(uuuu-MM-dd hh:mm[ B], uuuu-MM-dd HH:mm)"
     })
     void rejeitaTransformacaoAusenteOuInvalidaEmParametroConversao(String transformacao) {
         var json = """
