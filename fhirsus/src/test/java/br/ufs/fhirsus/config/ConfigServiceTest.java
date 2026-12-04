@@ -10,6 +10,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.config.domain.*;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
@@ -109,7 +110,7 @@ class ConfigServiceTest {
 
     @Test
     void configInvalidaNuncaSubstituiAAtiva() {
-        service.salvar(Fixtures.ler("mapeamento-mvp-sintetico.json"));
+        service.salvar(ConfiguracaoSinteticaTeste.conteudo());
         var regraInvalida = """
             {"mapeamentos":[{"recurso":"Patient","toFHIR":[
               {"caminhoOrigem":"$.a","caminhoDestino":"birthDate","tipoConversao":"TRANSFORMACAO","parametroConversao":"inexistente","obrigatorio":false},
@@ -136,7 +137,7 @@ class ConfigServiceTest {
                 .when((AuditoriaService) alvo).registrar(anyInt(), any());
 
         assertThrows(IllegalStateException.class,
-                () -> service.salvar(Fixtures.ler("mapeamento-mvp-sintetico.json")));
+                () -> service.salvar(ConfiguracaoSinteticaTeste.conteudo()));
 
         assertEquals(1, configRepo.count(), "nova versão não pode ter sido salva");
         assertEquals(1, configRepo.findByAtivaTrue().orElseThrow().getVersao(), "a anterior continua ativa");
@@ -155,7 +156,7 @@ class ConfigServiceTest {
         assertNull(configRepo.findVersaoAtiva(entidadeV1.getId(), entidadeV1.getVersao())
                 .orElseThrow().conteudo());
 
-        var entidadeV2 = service.salvar(Fixtures.ler("mapeamento-mvp-sintetico.json"));
+        var entidadeV2 = service.salvar(ConfiguracaoSinteticaTeste.conteudo());
         var v2Primeira = service.ativaComoModelo().orElseThrow();
         var v2Segunda = service.ativaComoModelo().orElseThrow();
         assertNotSame(v1Primeira, v2Primeira);
@@ -192,7 +193,7 @@ class ConfigServiceTest {
         var serviceUnit = new ConfigService(parserSpy, repoMock, auditoriaMock);
 
         String conteudoV1 = Fixtures.ler("config-valida.json");
-        String conteudoV2 = Fixtures.ler("mapeamento-mvp-sintetico.json");
+        String conteudoV2 = ConfiguracaoSinteticaTeste.conteudo();
         var leituraV2Iniciada = new CountDownLatch(1);
         var liberarLeituraV2 = new CountDownLatch(1);
         when(repoMock.findVersaoAtiva(null, null)).thenAnswer(invocacao -> {

@@ -58,9 +58,9 @@ class MapeamentoMvpTest {
     @BeforeAll
     void carregarDadosSinteticos() throws IOException {
         var parser = new ConfigParser();
-        configuracao = parser.parse(lerArquivo("/fixtures/mapeamento-mvp-sintetico.json"));
-        configDemo = parser.parse(lerArquivo("/mapeamento-demo-sintetico.json"));
-        exemplos = JSON.readTree(lerArquivo("/fixtures/exemplos-mapeamento-mvp.json"));
+        configuracao = parser.parse(lerArquivo("/mapeamento-mvp-sintetico.json"));
+        configDemo = parser.parse(lerArquivo("/fixtures/mapeamento-demo-sintetico.json"));
+        exemplos = JSON.readTree(lerArquivo("/exemplos-mapeamento-mvp.json"));
     }
 
     @Test

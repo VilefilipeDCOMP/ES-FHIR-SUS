@@ -472,7 +472,7 @@ class MotorConversaoTest {
     }
 
     private MapeamentoConfig fixture() throws Exception {
-        try (InputStream arquivo = getClass().getResourceAsStream("/fixtures/mapeamento-mvp-sintetico.json")) {
+        try (InputStream arquivo = getClass().getResourceAsStream("/mapeamento-mvp-sintetico.json")) {
             assertNotNull(arquivo, "Fixture de mapeamento ausente.");
             return JSON.readValue(arquivo, MapeamentoConfig.class);
         }
