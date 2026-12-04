@@ -80,6 +80,12 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void mapeamentoP3SinteticoTemUmaUnicaFonteNoClasspath() {
+        var recursos = getClass().getClassLoader().resources("mapeamento-p3-sintetico.json").toList();
+        assertEquals(1, recursos.size(), recursos.toString());
+    }
+
+    @Test
     void aceitaMapeamentoMvpSinteticoCompletoSemErros() throws IOException {
         assertTrue(validator.validar(parser.parse(Fixtures.ler("mapeamento-mvp-sintetico.json"))).isEmpty());
         try (var mainFixture = getClass().getResourceAsStream("/mapeamento-mvp-sintetico.json")) {

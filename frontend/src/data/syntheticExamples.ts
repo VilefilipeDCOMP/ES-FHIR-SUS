@@ -1,6 +1,6 @@
 import type { MapeamentoConfig, RecursoFhir } from '../types/domain';
 
-/** payloads 100% sintéticos — alinhados a fhirsus/src/test/resources/mapeamento-p3-sintetico.json */
+/** Payloads sintéticos alinhados a fhirsus/src/main/resources/mapeamento-p3-sintetico.json. */
 export const EXEMPLO_LEGADO_SINTETICO: Record<string, unknown> = {
   numeroPedido: 'PED-001',
   codigoExame: 'LAB-042',
@@ -247,6 +247,9 @@ export const CONFIG_INICIAL_SINTETICA: MapeamentoConfig = {
         'EXAME-001': 'EXAME-001',
         'GLICEMIA-01': 'EXAME-001',
         'GLICOSE-01': 'EXAME-001',
+        GLICOSE: 'GLICOSE',
+        'COLESTEROL-TOTAL': 'COLESTEROL-TOTAL',
+        HDL: 'HDL',
       },
     },
     {
