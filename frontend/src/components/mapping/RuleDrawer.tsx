@@ -1,20 +1,23 @@
 import type React from 'react';
 import { useState } from 'react';
 import { ROTULOS_CONVERSAO } from './conversionLabels';
-import { temConversaoAvancada } from '../../types/domain';
 import type {
   DominioValores,
   MapeamentoConfig,
   RegraCampo,
-  RegraEditavel,
   SentidoTipo,
   TipoConversao,
+  TipoConversaoAvancada,
 } from '../../types/domain';
 import type { LinhaTerminologiaUI, ResultadoAcaoLocal } from '../../types/ui';
 import {
   detectarChavesDuplicadas,
   listarReferenciasDominio,
 } from '../../utils/mappingValidation';
+import {
+  sintaxeJsonataValida,
+  validarParametroTransformacao,
+} from '../../utils/validarMapeamentoPorSentido';
 
 interface Props {
   regra: RegraCampo;
@@ -34,28 +37,7 @@ interface Props {
   onCancelar: () => void;
 }
 
-export function RuleDrawer(props: Props) {
-  const { regra, onRemover, onCancelar } = props;
-  if (temConversaoAvancada(regra) || regra.condicaoObrigatoriedade) {
-    return (
-      <aside aria-label="Regra avançada"
-        className="fixed inset-y-0 right-0 z-40 w-full max-w-lg space-y-4 overflow-y-auto border-l border-slate-200 bg-white p-5 shadow-lg">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-lg font-bold">{ROTULOS_CONVERSAO[regra.tipoConversao]}</h2>
-          <button type="button" className="mapping-button" onClick={onCancelar}>Fechar</button>
-        </div>
-        <p className="text-sm text-slate-700">Esta regra é mantida na configuração e pode ser consultada na aba Prévia do mapeamento.</p>
-        <pre className="overflow-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-3 text-sm">
-          <code>{JSON.stringify(regra, null, 2)}</code>
-        </pre>
-        {onRemover && <button type="button" className="mapping-button" onClick={onRemover}>Remover regra</button>}
-      </aside>
-    );
-  }
-  return <RegraEditavelDrawer {...props} regra={regra} />;
-}
-
-const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditavel }> = ({
+export const RuleDrawer: React.FC<Props> = ({
   regra,
   somenteConstante = false,
   sentido,
@@ -66,14 +48,25 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
   onRemover,
   onCancelar,
 }) => {
-  const [tipoConversao, setTipoConversao] = useState<TipoConversao>(regra.tipoConversao);
+  const [tipoConversao, setTipoConversao] = useState<TipoConversao | TipoConversaoAvancada>(
+    regra.tipoConversao
+  );
   const [caminhoOrigem, setCaminhoOrigem] = useState<string>(
     regra.tipoConversao === 'CONSTANTE' ? '' : regra.caminhoOrigem
   );
   const [caminhoDestino, setCaminhoDestino] = useState<string>(regra.caminhoDestino);
   const [obrigatorio, setObrigatorio] = useState<boolean>(regra.obrigatorio);
+  const [condicaoObrigatoriedade, setCondicaoObrigatoriedade] = useState<string>(
+    regra.condicaoObrigatoriedade ?? ''
+  );
   const [valorConstante, setValorConstante] = useState<string>(
     regra.tipoConversao === 'CONSTANTE' ? regra.parametroConversao : ''
+  );
+  const [parametroTransformacao, setParametroTransformacao] = useState<string>(
+    regra.tipoConversao === 'TRANSFORMACAO' ? regra.parametroConversao : 'apenas_numeros'
+  );
+  const [parametroExpressao, setParametroExpressao] = useState<string>(
+    regra.tipoConversao === 'EXPRESSAO' ? regra.parametroConversao : ''
   );
 
   const dominioInicialNome =
@@ -140,6 +133,13 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
       return;
     }
 
+    const condicaoTrim = condicaoObrigatoriedade.trim();
+    if (condicaoTrim && !sintaxeJsonataValida(condicaoTrim)) {
+      setErroLocal('Sintaxe JSONata inválida na condição de obrigatoriedade.');
+      return;
+    }
+    const campoCondicao = condicaoTrim ? { condicaoObrigatoriedade: condicaoTrim } : {};
+
     if (tipoConversao === 'CONSTANTE') {
       if (!valorConstante || valorConstante.trim() === '') {
         setErroLocal('Informe o texto literal do parâmetro em CONSTANTE.');
@@ -152,6 +152,7 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
           caminhoDestino: destTrim,
           parametroConversao: String(valorConstante),
           obrigatorio,
+          ...campoCondicao,
         },
         caminhoDestinoOriginal: regra.caminhoDestino,
         aplicarInversa: false,
@@ -162,7 +163,7 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
 
     const origTrim = caminhoOrigem.trim();
     if (!origTrim) {
-      setErroLocal('O caminho de origem é obrigatório em DIRETA e DOMINIO.');
+      setErroLocal('O caminho de origem é obrigatório, exceto em CONSTANTE.');
       return;
     }
 
@@ -175,9 +176,54 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
           caminhoDestino: destTrim,
           parametroConversao: null,
           obrigatorio,
+          ...campoCondicao,
         },
         caminhoDestinoOriginal: regra.caminhoDestino,
-        aplicarInversa,
+        aplicarInversa: !condicaoTrim && aplicarInversa,
+      });
+      if (!res.ok) setErroLocal(res.erro);
+      return;
+    }
+
+    if (tipoConversao === 'TRANSFORMACAO') {
+      const erroTransformacao = validarParametroTransformacao(parametroTransformacao);
+      if (erroTransformacao) {
+        setErroLocal(erroTransformacao);
+        return;
+      }
+      const res = onAplicar({
+        regra: {
+          tipoConversao: 'TRANSFORMACAO',
+          caminhoOrigem: origTrim,
+          caminhoDestino: destTrim,
+          parametroConversao: parametroTransformacao.trim(),
+          obrigatorio,
+          ...campoCondicao,
+        },
+        caminhoDestinoOriginal: regra.caminhoDestino,
+        aplicarInversa: false,
+      });
+      if (!res.ok) setErroLocal(res.erro);
+      return;
+    }
+
+    if (tipoConversao === 'EXPRESSAO') {
+      const expressaoTrim = parametroExpressao.trim();
+      if (!expressaoTrim || !sintaxeJsonataValida(expressaoTrim)) {
+        setErroLocal('Informe uma expressão JSONata válida.');
+        return;
+      }
+      const res = onAplicar({
+        regra: {
+          tipoConversao: 'EXPRESSAO',
+          caminhoOrigem: origTrim,
+          caminhoDestino: destTrim,
+          parametroConversao: expressaoTrim,
+          obrigatorio,
+          ...campoCondicao,
+        },
+        caminhoDestinoOriginal: regra.caminhoDestino,
+        aplicarInversa: false,
       });
       if (!res.ok) setErroLocal(res.erro);
       return;
@@ -224,11 +270,12 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
         caminhoDestino: destTrim,
         parametroConversao: nomeTabela.trim(),
         obrigatorio,
+        ...campoCondicao,
       },
       caminhoDestinoOriginal: regra.caminhoDestino,
       tabela: { nome: nomeTabela.trim(), equivalencia },
       nomeDominioAnterior: dominioOriginalNome,
-      aplicarInversa,
+      aplicarInversa: !condicaoTrim && aplicarInversa,
     });
     if (!res.ok) setErroLocal(res.erro);
   };
@@ -246,9 +293,43 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
   };
 
   const exemploOrigemPlaceholder =
-    sentido === 'FHIR_PARA_LEGADO' ? '$.identifier[0].value' : '$.resultado';
+    tipoConversao === 'EXPRESSAO'
+      ? '$'
+      : sentido === 'FHIR_PARA_LEGADO'
+      ? '$.identifier[0].value'
+      : '$.resultado';
   const exemploDestinoPlaceholder =
     sentido === 'FHIR_PARA_LEGADO' ? 'numeroPedido' : 'valueQuantity.value';
+
+  const modoTransformacao =
+    parametroTransformacao.trim() === 'apenas_numeros'
+      ? 'apenas_numeros'
+      : parametroTransformacao.trim() === 'para_decimal'
+      ? 'para_decimal'
+      : 'formatar_data';
+
+  const erroTransformacaoAtual =
+    tipoConversao === 'TRANSFORMACAO'
+      ? parametroTransformacao.trim()
+        ? validarParametroTransformacao(parametroTransformacao)
+        : 'Informe a função de transformação.'
+      : null;
+
+  const erroExpressaoAtual =
+    tipoConversao === 'EXPRESSAO' &&
+    parametroExpressao.trim() !== '' &&
+    !sintaxeJsonataValida(parametroExpressao)
+      ? 'Sintaxe JSONata inválida na expressão de conversão.'
+      : null;
+
+  const condicaoTrimada = condicaoObrigatoriedade.trim();
+  const erroCondicaoAtual =
+    condicaoTrimada !== '' && !sintaxeJsonataValida(condicaoTrimada)
+      ? 'Sintaxe JSONata inválida na condição de obrigatoriedade.'
+      : null;
+  const permiteInversa =
+    (tipoConversao === 'DIRETA' || tipoConversao === 'DOMINIO') &&
+    condicaoTrimada === '';
 
   return (
     <aside
@@ -336,21 +417,43 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
           </label>
 
           <label className="mapping-rule-option">
-            <input type="radio" disabled className="mt-1 size-4 shrink-0" />
+            <input
+              type="radio"
+              name="tipoRegra"
+              aria-label={ROTULOS_CONVERSAO.TRANSFORMACAO}
+              aria-describedby="regra-transformacao-ajuda"
+              className="mt-1 size-4 shrink-0 accent-blue-700"
+              checked={tipoConversao === 'TRANSFORMACAO'}
+              onChange={() => {
+                setErroLocal(null);
+                setTipoConversao('TRANSFORMACAO');
+                setAplicarInversa(false);
+              }}
+            />
             <span className="min-w-0 flex-1">
-              <span className="block font-semibold text-slate-800">{ROTULOS_CONVERSAO.TRANSFORMACAO} <code>TRANSFORMACAO</code></span>
-              <span className="mapping-help block">Converte decimais, extrai dígitos ou formata datas pelo catálogo.</span>
+              <span className="block font-semibold text-slate-900">{ROTULOS_CONVERSAO.TRANSFORMACAO} <code>TRANSFORMACAO</code></span>
+              <span id="regra-transformacao-ajuda" className="mapping-help block">Converte decimais, extrai dígitos ou formata datas pelo catálogo.</span>
             </span>
-            <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[13px] font-semibold text-slate-700">Planejado</span>
           </label>
 
           <label className="mapping-rule-option">
-            <input type="radio" disabled className="mt-1 size-4 shrink-0" />
+            <input
+              type="radio"
+              name="tipoRegra"
+              aria-label={ROTULOS_CONVERSAO.EXPRESSAO}
+              aria-describedby="regra-expressao-ajuda"
+              className="mt-1 size-4 shrink-0 accent-blue-700"
+              checked={tipoConversao === 'EXPRESSAO'}
+              onChange={() => {
+                setErroLocal(null);
+                setTipoConversao('EXPRESSAO');
+                setAplicarInversa(false);
+              }}
+            />
             <span className="min-w-0 flex-1">
-              <span className="block font-semibold text-slate-800">{ROTULOS_CONVERSAO.EXPRESSAO} <code>EXPRESSAO</code></span>
-              <span className="mapping-help block">Combina campos, filtra listas ou calcula valores com JSONata.</span>
+              <span className="block font-semibold text-slate-900">{ROTULOS_CONVERSAO.EXPRESSAO} <code>EXPRESSAO</code></span>
+              <span id="regra-expressao-ajuda" className="mapping-help block">Combina campos, filtra listas ou calcula valores com JSONata.</span>
             </span>
-            <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[13px] font-semibold text-slate-700">Planejado</span>
           </label>
         </fieldset>}
 
@@ -375,7 +478,15 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
                 className="mapping-control w-full font-mono text-[13.5px]"
               />
               <p id="regra-origem-ajuda" className="mapping-help mt-1.5">
-                Use JSONPath simples, começando com <code>$</code>, como <code>{exemploOrigemPlaceholder}</code>. Os índices começam em zero.
+                {tipoConversao === 'EXPRESSAO' ? (
+                  <>
+                    Use JSONPath simples começando com <code>$</code>, ou apenas <code>$</code> para ler a entrada inteira na fórmula.
+                  </>
+                ) : (
+                  <>
+                    Use JSONPath simples, começando com <code>$</code>, como <code>{exemploOrigemPlaceholder}</code>. Os índices começam em zero.
+                  </>
+                )}
               </p>
             </div>
           )}
@@ -413,7 +524,129 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
             />
             <span>Campo obrigatório na conversão <code>obrigatorio</code></span>
           </label>
+
+          <div className="space-y-1.5">
+            <label htmlFor="regra-condicao-obrigatoriedade" className="block font-semibold text-slate-900">
+              Condição de obrigatoriedade <code>condicaoObrigatoriedade</code> (opcional)
+            </label>
+            <input
+              type="text"
+              id="regra-condicao-obrigatoriedade"
+              aria-label="Condição de obrigatoriedade"
+              aria-describedby="regra-condicao-ajuda"
+              value={condicaoObrigatoriedade}
+              onChange={(e) => {
+                setErroLocal(null);
+                const novoValor = e.target.value;
+                setCondicaoObrigatoriedade(novoValor);
+                if (novoValor.trim() !== '') {
+                  setAplicarInversa(false);
+                }
+              }}
+              placeholder="status = 'final'"
+              className="mapping-control w-full font-mono text-[13.5px]"
+            />
+            <p id="regra-condicao-ajuda" className="mapping-help">
+              Fórmula JSONata opcional sobre <code>$raiz</code> (ou campos da raiz). Se ficar em branco, a condição é removida.
+            </p>
+            {erroCondicaoAtual && (
+              <p className="text-[13px] text-red-700">{erroCondicaoAtual}</p>
+            )}
+            {condicaoTrimada !== '' && !obrigatorio && sentido === 'FHIR_PARA_LEGADO' && (
+              <p role="note" className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[13px] text-amber-900">
+                O motor ignora a condição de obrigatoriedade quando a regra é opcional no sentido FHIR → Legado.
+              </p>
+            )}
+          </div>
         </section>
+
+        {tipoConversao === 'TRANSFORMACAO' && (
+          <section aria-labelledby="regra-transformacao" className="space-y-3">
+            <h3 id="regra-transformacao" className="text-base font-semibold text-slate-900">
+              Transformação do catálogo
+            </h3>
+            <div>
+              <label htmlFor="regra-transformacao-funcao" className="mb-1.5 block font-semibold text-slate-900">
+                Função do catálogo
+              </label>
+              <select
+                id="regra-transformacao-funcao"
+                aria-label="Função do catálogo"
+                value={modoTransformacao}
+                onChange={(e) => {
+                  setErroLocal(null);
+                  const escolha = e.target.value;
+                  if (escolha === 'apenas_numeros' || escolha === 'para_decimal') {
+                    setParametroTransformacao(escolha);
+                  } else if (!parametroTransformacao.trim().startsWith('formatar_data(')) {
+                    setParametroTransformacao('formatar_data(dd/MM/uuuu, uuuu-MM-dd)');
+                  }
+                }}
+                className="mapping-control w-full"
+              >
+                <option value="apenas_numeros">apenas_numeros — Extrair apenas dígitos</option>
+                <option value="para_decimal">para_decimal — Converter texto para decimal</option>
+                <option value="formatar_data">formatar_data(...) — Converter datas, horas e fusos</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="regra-transformacao-parametro" className="mb-1.5 block font-semibold text-slate-900">
+                Parâmetro da transformação <code>parametroConversao</code>
+              </label>
+              <input
+                type="text"
+                id="regra-transformacao-parametro"
+                aria-label="Parâmetro da transformação"
+                aria-describedby="regra-transformacao-exemplos"
+                value={parametroTransformacao}
+                onChange={(e) => {
+                  setErroLocal(null);
+                  setParametroTransformacao(e.target.value);
+                }}
+                placeholder="formatar_data(dd/MM/uuuu, uuuu-MM-dd)"
+                className="mapping-control w-full font-mono text-[13.5px]"
+              />
+              <p id="regra-transformacao-exemplos" className="mapping-help mt-1.5">
+                Exemplos: <code>para_decimal</code>,{' '}
+                <code>formatar_data(dd/MM/uuuu, uuuu-MM-dd)</code>,{' '}
+                <code>formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)</code>.
+              </p>
+              {erroTransformacaoAtual && (
+                <p className="mt-1 text-[13px] text-red-700">{erroTransformacaoAtual}</p>
+              )}
+            </div>
+          </section>
+        )}
+
+        {tipoConversao === 'EXPRESSAO' && (
+          <section aria-labelledby="regra-expressao" className="space-y-2">
+            <h3 id="regra-expressao" className="text-base font-semibold text-slate-900">
+              Fórmula JSONata
+            </h3>
+            <label htmlFor="regra-expressao-parametro" className="block font-semibold text-slate-900">
+              Expressão JSONata <code>parametroConversao</code>
+            </label>
+            <textarea
+              id="regra-expressao-parametro"
+              aria-label="Expressão JSONata"
+              aria-describedby="regra-expressao-parametro-ajuda"
+              rows={4}
+              value={parametroExpressao}
+              onChange={(e) => {
+                setErroLocal(null);
+                setParametroExpressao(e.target.value);
+              }}
+              placeholder="$exists($valor) ? $string($valor) : $raiz.alternativo"
+              className="mapping-control w-full py-2 font-mono text-[13.5px]"
+            />
+            <p id="regra-expressao-parametro-ajuda" className="mapping-help">
+              Use <code>$valor</code> para o dado lido em <code>caminhoOrigem</code> e <code>$raiz</code> para o JSON de entrada completo. Para ler a raiz inteira, informe <code>$</code> em <code>caminhoOrigem</code>.
+            </p>
+            {erroExpressaoAtual && (
+              <p className="text-[13px] text-red-700">{erroExpressaoAtual}</p>
+            )}
+          </section>
+        )}
 
         {tipoConversao === 'CONSTANTE' && (
           <div className="space-y-2">
@@ -589,7 +822,7 @@ const RegraEditavelDrawer: React.FC<Omit<Props, 'regra'> & { regra: RegraEditave
           </select>
         </div>
 
-        {tipoConversao !== 'CONSTANTE' && (
+        {permiteInversa && (
           <label className="flex items-start gap-2 text-slate-900">
             <input
               type="checkbox"
