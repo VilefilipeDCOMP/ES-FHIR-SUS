@@ -17,16 +17,17 @@ A migração Flyway `V3__usuarios.sql` cria a tabela `usuario` e habilita login 
 
 | Papel | Acesso |
 | :--- | :--- |
-| `ADMINISTRADOR` | `/api/config/**`, `/api/auth/me`, `/api/auditoria` e `/api/usuarios/**` |
+| `ADMINISTRADOR` | `/api/config/**`, `/api/auth/me`, `/api/auditoria`, `/api/auditoria/transmissoes` e `/api/usuarios/**` |
 | `EDITOR` | `/api/config/**` e `/api/auth/me` (sem auditoria) |
 
 ### Rotas protegidas x públicas
 
 | Rota | Proteção |
 | :--- | :--- |
-| `POST /api/config`, `POST /api/config/validar`, `POST /api/config/testar` | Basic + CSRF (`ADMINISTRADOR` ou `EDITOR`) |
+| `POST /api/config`, `POST /api/config/validar`, `POST /api/config/testar`, `POST /api/config/versoes/{versao}/reativar` | Basic + CSRF (`ADMINISTRADOR` ou `EDITOR`) |
 | `GET /api/config/ativa`, `GET /api/config/versoes` | Basic (`ADMINISTRADOR` ou `EDITOR`) |
 | `GET /api/auditoria` | Basic (somente `ADMINISTRADOR`) |
+| `GET /api/auditoria/transmissoes` | Basic (somente `ADMINISTRADOR`; histórico paginado) |
 | `GET/POST /api/usuarios`, `PATCH /api/usuarios/{id}/desativar` | Basic (somente `ADMINISTRADOR`); escrita exige CSRF |
 | `GET /api/auth/me` | Basic (devolve identidade, papel e token CSRF) |
 | `/api/v1/**`, `/mock/**`, `/actuator/health`, `/openapi.yaml` | Públicas |
@@ -77,13 +78,26 @@ O comando `npm run check` executa em sequência sem watch mode: `typecheck`, `li
 - O [MVP](fhirsus/src/main/resources/mapeamento-mvp-sintetico.json) é a configuração padrão do P4. A interface carrega o mesmo arquivo e oferece [exemplos FHIR e legados](fhirsus/src/main/resources/exemplos-mapeamento-mvp.json) para os oito recursos. O mapeamento inclui LOINC, terminologias HL7, transformações, expressões JSONata e obrigatoriedade condicional.
 - O [P3 legado](fhirsus/src/test/resources/fixtures/mapeamento-p3-legado.json) e a [Demo anterior](fhirsus/src/test/resources/fixtures/mapeamento-demo-sintetico.json) são fixtures de regressão do backend.
 
+## Execução com Docker Compose
+
+Na raiz do repositório, o arquivo `docker-compose.yml` orquestra PostgreSQL 18 (`db`), backend Spring Boot (`backend`, porta `8080`) e frontend Nginx (`frontend`, porta `5173`, com proxy `/api/` para `backend:8080`).
+
+1. Copie `.env.example` para `.env` (não versionado) ou exporte as variáveis no shell, definindo `FHIRSUS_DEMO_ADMIN_PASSWORD` e `FHIRSUS_DEMO_EDITOR_PASSWORD` para criar as contas `administrador` e `editor` no primeiro boot (com a tabela `usuario` vazia):
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+2. Acesse a interface em `http://localhost:5173` e a verificação de saúde do backend em `http://localhost:8080/actuator/health`.
+
 ## Execução local ponta a ponta
 
 > Os comandos abaixo assumem a **raiz do repositório** como diretório atual, exceto quando indicarem `cd`.
 
 ### 1. Banco de dados PostgreSQL
 
-Crie o banco `fhirsus` e o usuário correspondente antes de subir o Gateway (as tabelas `config_versao`, `auditoria_mapeamento` e `usuario` são criadas automaticamente pelo Flyway na inicialização, nas migrações V1, V2 e V3):
+Crie o banco `fhirsus` e o usuário correspondente antes de subir o Gateway. O Flyway aplica V1 a V5 no PostgreSQL, criando as tabelas de configuração, usuários e auditoria de transmissões e as proteções de auditoria:
 
 ```sql
 CREATE USER fhirsus WITH PASSWORD 'fhirsus';
@@ -184,7 +198,7 @@ npm run dev
    Entre como `administrador` para consultar o painel de auditoria; `editor` pode editar e salvar configurações, mas não acessar a auditoria.
 3. **Fluxo clínico síncrono.** Da raiz do repositório, envie o `ServiceRequest` sintético do MVP a `POST /api/v1/clinical/requests`. O pedido usa o código LOINC `2345-7`, traduzido para `LAB-042` na chamada ao laboratório. A resposta esperada é `200 OK` com um `Bundle` `collection` contendo `DiagnosticReport` e `Observation` com o código LOINC `2345-7`.
 4. **Troca de versão / V3 / auditoria:** salvar três configurações válidas e conferir `/api/config/versoes`, `/api/config/ativa` e `/api/auditoria` (passo 6).
-5. **Erros e recuperação:** reproduzir 400/422/502/504 e confirmar que o pedido válido seguinte retorna `200` (passo 7).
+5. **Erros e recuperação:** reproduzir 400/415/422/502/504 e confirmar que o pedido válido seguinte retorna `200` (passo 7).
 
 **Linux / macOS (bash):**
 ```bash
@@ -200,7 +214,7 @@ Invoke-RestMethod -Method Post -Uri 'http://localhost:8080/api/v1/clinical/reque
     -ContentType 'application/fhir+json' -Body ($exemplos.ServiceRequest.fhir | ConvertTo-Json -Depth 10)
 ```
 
-### 6. Flyway V3, troca de versão e auditoria
+### 6. Flyway V1 a V5, troca de versão e auditoria
 
 As migrações são aplicadas pelo Flyway na subida do Gateway:
 
@@ -209,6 +223,8 @@ As migrações são aplicadas pelo Flyway na subida do Gateway:
 | `V1__config_e_auditoria.sql` | Cria `config_versao` e `auditoria_mapeamento`. |
 | `V2__trava_ativacao_config.sql` | Cria a trava de ativação atômica (`config_ativacao`). |
 | `V3__usuarios.sql` | Cria `usuario` (login, senha hash BCrypt, papel, ativo). |
+| `V4__auditoria_transmissao.sql` | Cria `auditoria_transmissao` para registrar o desfecho das requisições clínicas. |
+| `V5__proteger_auditoria.sql` | Protege registros de auditoria e cria a rotina de descarte no PostgreSQL. |
 
 Para conferir no PostgreSQL (`psql -U fhirsus -d fhirsus`):
 
@@ -220,7 +236,7 @@ ORDER BY installed_rank;
 
 #### Troca de versão (3 configurações)
 
-Cada `POST /api/config` (com autenticação + CSRF) salva uma **nova versão**, marca-a como ativa e desativa a anterior. Em banco novo, o passo 3 cria a v1. Gere dois arquivos com valores diferentes para `origem` e salve-os como v2 e v3. **Não existe endpoint de rollback**: para voltar, salve novamente o conteúdo da versão desejada — isso cria uma nova versão e preserva a trilha de auditoria.
+Cada `POST /api/config` (com autenticação + CSRF) salva uma **nova versão**, marca-a como ativa e desativa a anterior. Em banco novo, o passo 3 cria a v1. Gere dois arquivos com valores diferentes para `origem` e salve-os como v2 e v3. Para voltar a uma configuração histórica, use `POST /api/config/versoes/1/reativar` com Basic, cookie e CSRF: a v1 volta a ficar ativa **sem criar v4**, e a auditoria registra a transição `3→1`.
 
 **Linux / macOS (bash):**
 ```bash
@@ -239,6 +255,9 @@ done
 curl -fsS -u "administrador:$senha" "$api/api/config/versoes"
 curl -fsS -u "administrador:$senha" "$api/api/config/ativa"
 curl -fsS -u "administrador:$senha" "$api/api/auditoria"
+curl -fsS -u "administrador:$senha" -b "$cookies" -H "X-XSRF-TOKEN: $csrf" \
+  -X POST "$api/api/config/versoes/1/reativar"
+curl -fsS -u "administrador:$senha" "$api/api/config/ativa"
 rm -f "$cookies" /tmp/api03-v2.json /tmp/api03-v3.json
 unset senha csrf
 ```
@@ -257,9 +276,11 @@ foreach ($n in 2, 3) {
 Invoke-RestMethod @auth -Uri "$api/api/config/versoes"
 Invoke-RestMethod @auth -Uri "$api/api/config/ativa"
 Invoke-RestMethod @auth -Uri "$api/api/auditoria"
+Invoke-RestMethod @auth -WebSession $sessao -Headers $csrf -Method Post -Uri "$api/api/config/versoes/1/reativar"
+Invoke-RestMethod @auth -Uri "$api/api/config/ativa"
 ```
 
-Resultado esperado: `/api/config/ativa` aponta para a última versão; `/api/config/versoes` lista as versões em ordem decrescente; `/api/auditoria` registra cada ativação com `versaoAtual`, `versaoAnterior` e `responsavel`.
+Resultado esperado: antes da reativação, `/api/config/ativa` aponta para v3; depois, para v1. `/api/config/versoes` mantém três versões, e `/api/auditoria` registra cada ativação com `versaoAtual`, `versaoAnterior` e `responsavel`.
 
 ### 7. Cenários de erro e recuperação (API-03)
 
@@ -285,15 +306,9 @@ node -e "const p=require('./fhirsus/src/main/resources/exemplos-mapeamento-mvp.j
 curl -s -o /tmp/r422-sem-codigo.json -w "422 sem codigo -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
   -H "Content-Type: application/fhir+json" --data-binary '@/tmp/api03-sem-codigo.json'
 
-# 502 - falha simulada do laboratório (header só tem efeito com lab.mock.simulacao-habilitada=true)
-curl -s -o /tmp/r502.json -w "502 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
-  -H "Content-Type: application/fhir+json" -H "X-Simular-Falha-Lab: true" \
-  --data-binary "@$OK"
-
-# 504 - timeout simulado: delay maior que lab.client.timeout-ms (padrão 5000 ms)
-curl -s -o /tmp/r504.json -w "504 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
-  -H "Content-Type: application/fhir+json" -H "X-Simular-Delay-Lab-Ms: 7000" \
-  --data-binary "@$OK"
+# 415 - Content-Type não suportado
+curl -s -o /tmp/r415.json -w "415 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: text/plain" --data-binary "@$OK"
 
 # recuperação
 curl -s -o /tmp/r200.json -w "recuperacao -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
@@ -319,20 +334,27 @@ $semCodigo = $ok | ConvertFrom-Json
 $semCodigo.PSObject.Properties.Remove('code')
 try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body ($semCodigo | ConvertTo-Json -Depth 20) } catch { "422 sem codigo -> $([int]$_.Exception.Response.StatusCode)" }
 
-# 502 - falha simulada do laboratório
-try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Headers @{ "X-Simular-Falha-Lab" = "true" } -Body $ok } catch { "502 -> $([int]$_.Exception.Response.StatusCode)" }
-
-# 504 - timeout simulado (7000 ms > lab.client.timeout-ms padrão 5000 ms)
-try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Headers @{ "X-Simular-Delay-Lab-Ms" = "7000" } -Body $ok } catch { "504 -> $([int]$_.Exception.Response.StatusCode)" }
+# 415 - Content-Type não suportado
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "text/plain" -Body $ok } catch { "415 -> $([int]$_.Exception.Response.StatusCode)" }
 
 # recuperação
 $r = Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body $ok
 "recuperacao -> $($r.StatusCode)"
 ```
 
-Esperado: 400, 422, 502 e 504 retornam `OperationOutcome`; a requisição final retorna `200` com Bundle `collection`. Os headers `X-Simular-*` só funcionam com `lab.mock.simulacao-habilitada=true` (padrão do demo); em produção, defina `false`.
+**Falha do laboratório (`502`):** `deveResponderComErroQuandoLaboratorioFalharEProcessarProximoPedido` envia o pedido clínico a um laboratório de teste que responde `500`. O Gateway devolve `502` com `OperationOutcome`; após restaurar o laboratório, o pedido seguinte retorna `200`.
 
-O [roteiro de validação em ambiente limpo](docs/validacao/API-03-ROTEIRO.md) reúne pré-requisitos, preparação do banco, verificações e critérios de aceite. Registre as saídas reais e o SHA somente após executar o roteiro no candidato escolhido.
+**Timeout do laboratório (`504`):** `deveRecuperarCom200AposTimeoutDoLaboratorio` configura um timeout de `200 ms` e um laboratório de teste que demora `700 ms`. O Gateway devolve `504` com `OperationOutcome`; o pedido válido seguinte retorna `200`.
+
+Execute os dois cenários HTTP a partir da pasta `fhirsus`:
+
+```bash
+mvn -o -B -q '-Dtest=FluxoClinicoIntegracaoTest' test
+```
+
+Esperado no contrato clínico: `400`, `415`, `422`, `502` e `504` retornam `OperationOutcome`; após a falha, um pedido válido retorna `200` com Bundle `collection`. Os comandos manuais acima exercitam diretamente `400`, `415`, `422` e `200`; os testes HTTP exercitam `502`, `504` e a recuperação. A rota clínica ignora headers de simulação; `X-Mock-*` pertence somente a `/mock/lab/pedidos`.
+
+O [roteiro de validação em ambiente limpo](docs/validacao/ROTEIRO.md) reúne pré-requisitos, preparação do banco, verificações e critérios de aceite. Registre as saídas reais e o SHA somente após executar o roteiro no candidato escolhido.
 
 ## Integração contínua e fluxo de branches
 

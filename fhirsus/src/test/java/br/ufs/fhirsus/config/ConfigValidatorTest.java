@@ -8,9 +8,12 @@ import br.ufs.fhirsus.config.domain.ErroValidacao;
 import br.ufs.fhirsus.map.DominioValores;
 import br.ufs.fhirsus.map.Mapeamento;
 import br.ufs.fhirsus.map.MapeamentoConfig;
+import br.ufs.fhirsus.map.MotorConversao;
 import br.ufs.fhirsus.map.RegraCampo;
+import br.ufs.fhirsus.map.SentidoConversao;
 import br.ufs.fhirsus.map.TipoConversao;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
@@ -19,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.json.JsonMapper;
 
 class ConfigValidatorTest {
     private final ConfigParser parser = new ConfigParser();
@@ -352,5 +356,136 @@ class ConfigValidatorTest {
         assertEquals(2, erros.size(), erros.toString());
         assertTrue(erros.stream().anyMatch(e -> e.caminho().equals("dominios[0].equivalencia")));
         assertTrue(erros.stream().anyMatch(e -> e.caminho().equals("dominios[0].equivalencia.F")));
+    }
+
+    @Test
+    void aceitaEExecutaOsTresExemplosJsonCompletosDoGuiaDoMapeamento() {
+        var json = JsonMapper.builder().build();
+        var motor = new MotorConversao();
+
+        var configTransformacao = parser.parse("""
+            {
+              "mapeamentos": [{
+                "recurso": "Patient",
+                "toLegado": [],
+                "toFHIR": [
+                  { "caminhoDestino": "resourceType", "tipoConversao": "CONSTANTE", "parametroConversao": "Patient", "obrigatorio": true },
+                  { "caminhoDestino": "identifier[0].system", "tipoConversao": "CONSTANTE", "parametroConversao": "http://rnds.saude.gov.br/fhir/r4/NamingSystem/cpf", "obrigatorio": true },
+                  { "caminhoOrigem": "$.paciente.cpf", "caminhoDestino": "identifier[0].value", "tipoConversao": "TRANSFORMACAO", "parametroConversao": "apenas_numeros", "obrigatorio": true },
+                  { "caminhoOrigem": "$.paciente.nome", "caminhoDestino": "name[0].text", "tipoConversao": "DIRETA", "parametroConversao": null, "obrigatorio": true },
+                  { "caminhoOrigem": "$.paciente.dataNascimento", "caminhoDestino": "birthDate", "tipoConversao": "TRANSFORMACAO", "parametroConversao": "formatar_data(dd/MM/uuuu, uuuu-MM-dd)", "obrigatorio": false }
+                ]
+              }],
+              "dominios": []
+            }
+            """);
+        assertTrue(validator.validar(configTransformacao).isEmpty());
+        var saidaPatient = motor.converter(
+                json.readTree("{\"paciente\":{\"cpf\":\"123.456.789-01\",\"nome\":\"Ana Souza\",\"dataNascimento\":\"15/01/1990\"}}"),
+                "Patient", SentidoConversao.TO_FHIR, configTransformacao);
+        assertEquals("12345678901", saidaPatient.at("/identifier/0/value").asString());
+        assertEquals("1990-01-15", saidaPatient.path("birthDate").asString());
+
+        var configExpressao = parser.parse("""
+            {
+              "mapeamentos": [{
+                "recurso": "Patient",
+                "toLegado": [
+                  {
+                    "caminhoOrigem": "$.identifier",
+                    "caminhoDestino": "paciente.cpf",
+                    "tipoConversao": "EXPRESSAO",
+                    "parametroConversao": "$valor[system = 'http://rnds.saude.gov.br/fhir/r4/NamingSystem/cpf'][0].value",
+                    "obrigatorio": true
+                  },
+                  {
+                    "caminhoOrigem": "$.name[0].given[0]",
+                    "caminhoDestino": "paciente.nomeCompleto",
+                    "tipoConversao": "EXPRESSAO",
+                    "parametroConversao": "$valor & ' ' & $raiz.name[0].family",
+                    "obrigatorio": true
+                  }
+                ],
+                "toFHIR": []
+              }],
+              "dominios": []
+            }
+            """);
+        assertTrue(validator.validar(configExpressao).isEmpty());
+        var saidaPacienteLegado = motor.converter(
+                json.readTree("""
+                    {
+                      "resourceType": "Patient",
+                      "identifier": [
+                        { "system": "https://hospital.example/prontuario", "value": "PRT-9081" },
+                        { "system": "http://rnds.saude.gov.br/fhir/r4/NamingSystem/cpf", "value": "12345678901" }
+                      ],
+                      "name": [{ "given": ["Ana"], "family": "Souza" }]
+                    }
+                    """),
+                "Patient", SentidoConversao.TO_LEGADO, configExpressao);
+        assertEquals("12345678901", saidaPacienteLegado.at("/paciente/cpf").asString());
+        assertEquals("Ana Souza", saidaPacienteLegado.at("/paciente/nomeCompleto").asString());
+
+        var configExemplosDidaticosObservation = parser.parse("""
+            {
+              "mapeamentos": [{
+                "recurso": "Observation",
+                "toLegado": [
+                  {
+                    "caminhoOrigem": "$.valueQuantity.value",
+                    "caminhoDestino": "laudo.resultadoFormatado",
+                    "tipoConversao": "EXPRESSAO",
+                    "parametroConversao": "$string($valor) & ' ' & $raiz.valueQuantity.unit",
+                    "obrigatorio": true
+                  },
+                  {
+                    "caminhoOrigem": "$.valueQuantity.value",
+                    "caminhoDestino": "resultado",
+                    "tipoConversao": "EXPRESSAO",
+                    "parametroConversao": "($exists($valor) and $valor != null) ? $replace($string($valor), '.', ',') : null",
+                    "obrigatorio": false
+                  }
+                ],
+                "toFHIR": []
+              }],
+              "dominios": []
+            }
+            """);
+        assertTrue(validator.validar(configExemplosDidaticosObservation).isEmpty());
+        var saidaObsLegado = motor.converter(
+                json.readTree("{\"resourceType\":\"Observation\",\"status\":\"final\",\"valueQuantity\":{\"value\":92.4,\"unit\":\"mg/dL\"}}"),
+                "Observation", SentidoConversao.TO_LEGADO, configExemplosDidaticosObservation);
+        assertEquals("92.4 mg/dL", saidaObsLegado.at("/laudo/resultadoFormatado").asString());
+        assertEquals("92,4", saidaObsLegado.path("resultado").asString());
+
+        var configCondicao = parser.parse("""
+            {
+              "mapeamentos": [{
+                "recurso": "Observation",
+                "toLegado": [],
+                "toFHIR": [
+                  { "caminhoDestino": "resourceType", "tipoConversao": "CONSTANTE", "parametroConversao": "Observation", "obrigatorio": true },
+                  { "caminhoDestino": "code.coding[0].system", "tipoConversao": "CONSTANTE", "parametroConversao": "http://loinc.org", "obrigatorio": true },
+                  { "caminhoOrigem": "$.codigoExame", "caminhoDestino": "code.coding[0].code", "tipoConversao": "DOMINIO", "parametroConversao": "codigos_exames", "obrigatorio": true },
+                  { "caminhoOrigem": "$.situacao", "caminhoDestino": "status", "tipoConversao": "DOMINIO", "parametroConversao": "status_resultado", "obrigatorio": true },
+                  { "caminhoOrigem": "$.resultado", "caminhoDestino": "valueQuantity.value", "tipoConversao": "TRANSFORMACAO", "parametroConversao": "para_decimal", "obrigatorio": true, "condicaoObrigatoriedade": "situacao = 'LIBERADO'" }
+                ]
+              }],
+              "dominios": [
+                { "nome": "codigos_exames", "equivalencia": { "LAB-042": "2345-7" } },
+                { "nome": "status_resultado", "equivalencia": { "LIBERADO": "final", "PARCIAL": "preliminary" } }
+              ]
+            }
+            """);
+        assertTrue(validator.validar(configCondicao).isEmpty());
+        var saidaLiberada = motor.converter(
+                json.readTree("{\"codigoExame\":\"LAB-042\",\"situacao\":\"LIBERADO\",\"resultado\":\"92,4\"}"),
+                "Observation", SentidoConversao.TO_FHIR, configCondicao);
+        assertEquals(new BigDecimal("92.4"), saidaLiberada.at("/valueQuantity/value").decimalValue());
+        var saidaParcial = motor.converter(
+                json.readTree("{\"codigoExame\":\"LAB-042\",\"situacao\":\"PARCIAL\"}"),
+                "Observation", SentidoConversao.TO_FHIR, configCondicao);
+        assertFalse(saidaParcial.has("valueQuantity"));
     }
 }

@@ -2,11 +2,13 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { AuditPanel } from './components/audit/AuditPanel';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell, type SecaoPlataforma } from './components/layout/AppShell';
+import { UsersPanel } from './components/users/UsersPanel';
 import { DomainsTab } from './components/mapping/DomainsTab';
 import { JsonPreviewTab } from './components/mapping/JsonPreviewTab';
 import { LoadJsonModal } from './components/mapping/LoadJsonModal';
 import { MappingCanvas } from './components/mapping/MappingCanvas';
 import { MappingGuideTab } from './components/mapping/MappingGuideTab';
+import { ReactivateVersionModal } from './components/mapping/ReactivateVersionModal';
 import { ResultCard } from './components/mapping/ResultCard';
 import { RuleDrawer } from './components/mapping/RuleDrawer';
 import { UnsavedChangesDialog } from './components/mapping/UnsavedChangesDialog';
@@ -93,6 +95,7 @@ function AuthenticatedWorkspace({
   const [secaoPlataforma, setSecaoPlataforma] = useState<SecaoPlataforma>('MAPEAMENTO');
   const [abaAtiva, setAbaAtiva] = useState<(typeof ABAS)[number][0]>('CAMPOS');
   const [modalJsonAberto, setModalJsonAberto] = useState(false);
+  const [modalReativarAberto, setModalReativarAberto] = useState(false);
   const [edicaoAtual, setEdicaoAtual] = useState<RegraEmEdicaoContexto | null>(null);
   const barraContextoRef = useRef<HTMLElement>(null);
   const secoesRef = useRef<HTMLElement>(null);
@@ -178,6 +181,8 @@ function AuthenticatedWorkspace({
     >
       {secaoPlataforma === 'AUDITORIA' ? (
         <AuditPanel gateway={auth} identidade={identidade} />
+      ) : secaoPlataforma === 'CONTAS' ? (
+        <UsersPanel gateway={auth} identidade={identidade} />
       ) : (
         <>
       <header
@@ -186,7 +191,7 @@ function AuthenticatedWorkspace({
       >
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 sm:gap-y-2">
           <h1 className="text-lg font-bold leading-tight text-slate-900 sm:text-[22px]">Mapeamento De-Para</h1>
-          <div className="grid w-full grid-cols-2 items-center gap-1 min-[375px]:grid-cols-[repeat(4,max-content)] sm:flex sm:w-auto sm:flex-wrap sm:gap-2">
+          <div className="grid w-full grid-cols-2 items-center gap-1 min-[375px]:flex min-[375px]:flex-wrap sm:w-auto sm:gap-2">
             <button
               type="button"
               onClick={() => setModalJsonAberto(true)}
@@ -209,6 +214,22 @@ function AuthenticatedWorkspace({
               className="mapping-button"
             >
               Testar
+            </button>
+            <button
+              type="button"
+              disabled={ws.carregando || !ws.podeReativarVersao}
+              title={
+                !ws.podeReativarVersao
+                  ? 'Disponível apenas quando conectado ao servidor (fora do modo mock ou offline).'
+                  : undefined
+              }
+              onClick={() => {
+                setEdicaoAtual(null);
+                setModalReativarAberto(true);
+              }}
+              className="mapping-button"
+            >
+              Reativar versão
             </button>
             <button
               type="button"
@@ -408,6 +429,17 @@ function AuthenticatedWorkspace({
         onFechar={() => setModalJsonAberto(false)}
         onConcluirMoldeLegado={ws.registrarMoldeLegado}
         onConcluirExemploFhir={ws.registrarExemploFhirTeste}
+      />
+      <ReactivateVersionModal
+        aberto={modalReativarAberto}
+        carregando={ws.carregando}
+        possuiAlteracoesNaoSalvas={ws.isDirty}
+        onFechar={() => setModalReativarAberto(false)}
+        onConfirmar={async (versao) => {
+          setEdicaoAtual(null);
+          await ws.reativarVersao(versao);
+          setModalReativarAberto(false);
+        }}
       />
 
       <UnsavedChangesDialog

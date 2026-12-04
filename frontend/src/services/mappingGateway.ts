@@ -1,5 +1,5 @@
 import type { MapeamentoConfig, RecursoFhir, SentidoTipo } from '../types/domain';
-import type { ResultadoOperacao } from '../types/ui';
+import type { ResultadoOperacao, ResumoVersaoConfig } from '../types/ui';
 import { CONFIG_INICIAL_SINTETICA } from '../data/syntheticExamples';
 import { httpMappingApi } from './httpMappingApi';
 import { criarMockMappingApi } from './mockMappingApi';
@@ -13,6 +13,7 @@ export class SemConfigAtivaError extends Error {
 }
 
 export interface MappingGateway {
+  readonly modoMock?: boolean;
   buscarConfiguracaoAtiva(): Promise<MapeamentoConfig>;
   validarConfiguracao(config: MapeamentoConfig): Promise<ResultadoOperacao>;
   testarConversao(params: {
@@ -24,6 +25,9 @@ export interface MappingGateway {
   salvarConfiguracao(
     config: MapeamentoConfig
   ): Promise<ResultadoOperacao & { configConfirmada?: MapeamentoConfig }>;
+  reativarVersao(
+    versao: number
+  ): Promise<ResultadoOperacao & { versaoReativada?: ResumoVersaoConfig }>;
 }
 
 const emAmbienteDeTeste = import.meta.env.MODE === 'test';

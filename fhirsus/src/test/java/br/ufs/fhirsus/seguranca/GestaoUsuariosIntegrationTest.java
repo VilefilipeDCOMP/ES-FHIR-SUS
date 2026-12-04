@@ -30,6 +30,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -144,6 +145,17 @@ class GestaoUsuariosIntegrationTest {
                     .andReturn().getResponse();
             assertThat(resposta.getContentAsString()).doesNotContain(SENHA, "é".repeat(37));
         }
+        assertThat(usuarios.findByLogin(NOVO)).isEmpty();
+    }
+
+    @Test
+    void rejeitaContentTypeDeCadastroNaoSuportadoComOperationOutcome() throws Exception {
+        var csrf = obterCsrf(ADMIN);
+        escrever(post(ROTA).contentType("text/plain").content("cadastro"), ADMIN, csrf)
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentTypeCompatibleWith("application/fhir+json"))
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].code").value("not-supported"));
         assertThat(usuarios.findByLogin(NOVO)).isEmpty();
     }
 

@@ -52,6 +52,12 @@ class ConfigControllerTest {
     }
 
     @Test
+    void versaoNaoNumericaNaReativacaoRetorna400() throws Exception {
+        mvc.perform(post("/api/config/versoes/nao-inteiro/reativar"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void salvaJsonERetorna201() throws Exception {
         mvc.perform(post("/api/config").contentType("application/json").content(Fixtures.ler("config-valida.json")))
                 .andExpect(status().isCreated())

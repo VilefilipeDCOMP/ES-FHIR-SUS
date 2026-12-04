@@ -65,8 +65,50 @@ export interface RegistroAuditoriaConfig {
   responsavel: string;
 }
 
+export interface RegistroAuditoriaTransmissao {
+  id: string;
+  ocorridoEm: string;
+  versaoConfiguracao: number | null;
+  statusHttp: number | null;
+  etapaFalha: string | null;
+  codigoFalha: string | null;
+}
+
+export interface MetadadosPaginacao {
+  size: number;
+  number: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface PaginaAuditoriaTransmissoes {
+  content: RegistroAuditoriaTransmissao[];
+  page: MetadadosPaginacao;
+}
+
+export interface ResumoUsuario {
+  id: number;
+  login: string;
+  papel: PapelUsuario;
+  ativo: boolean;
+}
+
+export interface CadastroUsuarioPayload {
+  login: string;
+  senha: string;
+  papel: PapelUsuario;
+}
+
+export interface ResumoVersaoConfig {
+  versao: number;
+  ativa: boolean;
+  validada: boolean;
+  criadoEm: string;
+  criadoPor: string;
+}
+
 export interface ResultadoOperacao {
-  acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR';
+  acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR' | 'REATIVAR';
   sucesso: boolean;
   timestamp: string;
   mensagemResumo: string;

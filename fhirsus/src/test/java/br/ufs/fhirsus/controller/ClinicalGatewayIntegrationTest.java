@@ -63,12 +63,12 @@ class ClinicalGatewayIntegrationTest {
     @BeforeEach
     void configurar() {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        when(configService.ativaComoModelo()).thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
+        when(configService.ativaVersionada()).thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
     }
 
     @Test
     void deveRejeitarPedidoSemConfiguracaoAtivaEAceitarAposAtivacao() throws Exception {
-        when(configService.ativaComoModelo()).thenReturn(Optional.empty());
+        when(configService.ativaVersionada()).thenReturn(Optional.empty());
 
         var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 503, "processing")
                 .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[SEM_CONFIG_ATIVA]")))
@@ -76,16 +76,16 @@ class ClinicalGatewayIntegrationTest {
         assertTrue(validador.validar(resposta.getContentAsString(), "OperationOutcome").isSuccessful());
         verifyNoInteractions(labClient);
 
-        when(configService.ativaComoModelo()).thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
+        when(configService.ativaVersionada()).thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
         verificarFluxoValidoComConfiguracaoAtiva();
     }
 
     @ParameterizedTest
     @MethodSource("falhasPersistenciaConfiguracao")
     void deveRejeitarPedidoComBancoIndisponivelERecuperarNaProximaRequisicao(RuntimeException falhaBanco) throws Exception {
-        when(configService.ativaComoModelo())
+        when(configService.ativaVersionada())
                 .thenThrow(falhaBanco)
-                .thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
+                .thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
 
         var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 503, "transient")
                 .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[BANCO_INDISPONIVEL]")))
@@ -108,9 +108,9 @@ class ClinicalGatewayIntegrationTest {
 
     @Test
     void deveRejeitarPedidoComConfiguracaoAtivaCorrompidaSemVazarDetalhesERecuperarAposCorrecao() throws Exception {
-        when(configService.ativaComoModelo())
+        when(configService.ativaVersionada())
                 .thenThrow(new ConfigSintaxeException("Erro de JSON: detalhe interno do banco corrompido", null))
-                .thenReturn(Optional.of(ConfiguracaoSinteticaTeste.modelo()));
+                .thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
 
         var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 500, "exception")
                 .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[CONFIG_ATIVA_INVALIDA]")))
@@ -174,8 +174,21 @@ class ClinicalGatewayIntegrationTest {
 
     @Test
     void deveRejeitarJsonMalformado() throws Exception {
-        verificarOperationOutcome("{\"resourceType\":", 400, "structure")
-                .andExpect(jsonPath("$.issue[0].expression[0]").value("request.body"));
+        verificarOperationOutcome("{\"resourceType\":\"paciente-sintetico-privado\"", 400, "structure")
+                .andExpect(jsonPath("$.issue[0].expression[0]").value("request.body"))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("paciente-sintetico-privado"))));
+        verifyNoInteractions(labClient);
+    }
+
+    @Test
+    void deveResponder415ComOperationOutcomeParaContentTypeNaoSuportado() throws Exception {
+        mvc.perform(post("/api/v1/clinical/requests")
+                        .contentType("text/plain")
+                        .content(pedido(CODIGO_LOINC_MAPEADO)))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentTypeCompatibleWith("application/fhir+json"))
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].code").value("not-supported"));
         verifyNoInteractions(labClient);
     }
 

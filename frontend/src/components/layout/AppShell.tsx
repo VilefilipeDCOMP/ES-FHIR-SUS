@@ -1,7 +1,7 @@
 import type React from 'react';
 import type { IdentidadeUsuario } from '../../types/ui';
 
-export type SecaoPlataforma = 'MAPEAMENTO' | 'AUDITORIA';
+export type SecaoPlataforma = 'MAPEAMENTO' | 'AUDITORIA' | 'CONTAS';
 
 interface Props {
   children: React.ReactNode;
@@ -19,7 +19,11 @@ export const AppShell: React.FC<Props> = ({
   onSair,
 }) => {
   const tituloSecao =
-    secaoAtiva === 'AUDITORIA' ? 'Auditoria de Configuração' : 'Mapeamento De-Para';
+    secaoAtiva === 'AUDITORIA'
+      ? 'Auditoria de Configuração'
+      : secaoAtiva === 'CONTAS'
+      ? 'Gestão de Contas'
+      : 'Mapeamento De-Para';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 lg:flex-row">
@@ -54,6 +58,20 @@ export const AppShell: React.FC<Props> = ({
               >
                 Auditoria
               </button>
+              {identidade?.papel === 'ADMINISTRADOR' && (
+                <button
+                  type="button"
+                  aria-current={secaoAtiva === 'CONTAS' ? 'page' : undefined}
+                  onClick={() => onSelecionarSecao('CONTAS')}
+                  className={`block w-full rounded-lg px-3 py-2 text-left font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300 cursor-pointer ${
+                    secaoAtiva === 'CONTAS'
+                      ? 'bg-blue-700 text-white'
+                      : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  Contas
+                </button>
+              )}
             </>
           ) : (
             <a
@@ -64,26 +82,6 @@ export const AppShell: React.FC<Props> = ({
               Mapeamento
             </a>
           )}
-
-          <div
-            aria-disabled="true"
-            className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-slate-300 cursor-not-allowed select-none"
-          >
-            <span>Credenciais</span>
-            <span className="rounded bg-white/12 px-1.5 py-0.5 text-[13px] font-medium text-slate-200">
-              em breve
-            </span>
-          </div>
-
-          <div
-            aria-disabled="true"
-            className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-slate-300 cursor-not-allowed select-none"
-          >
-            <span>Administradores</span>
-            <span className="rounded bg-white/12 px-1.5 py-0.5 text-[13px] font-medium text-slate-200">
-              em breve
-            </span>
-          </div>
         </nav>
       </aside>
 

@@ -68,7 +68,7 @@ export const JsonPreviewTab: React.FC<Props> = ({
           <input
             ref={inputRef}
             type="file"
-            accept=".json,.yaml,.yml,application/json,text/yaml"
+            accept=".json,application/json"
             onChange={handleArquivo}
             className="hidden"
           />

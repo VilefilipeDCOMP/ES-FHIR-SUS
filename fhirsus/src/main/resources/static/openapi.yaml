@@ -1,7 +1,10 @@
 openapi: 3.0.3
 info:
   title: FHIR SUS+ Gateway API
-  description: API Gateway REST síncrono para interoperabilidade entre sistemas clínicos e laboratórios no padrão HL7 FHIR R4, incluindo endpoints de configuração de mapeamento e auditoria.
+  description: >-
+    API Gateway REST síncrono para interoperabilidade entre sistemas clínicos e laboratórios no padrão HL7 FHIR R4.
+    As rotas administrativas exigem HTTP Basic. As escritas administrativas exigem também o cookie XSRF-TOKEN
+    e o header X-XSRF-TOKEN obtidos em GET /api/auth/me.
   version: 1.0.0
   contact:
     name: Bruno Carvalho Santana Rocha (@BrunocsRocha)
@@ -79,7 +82,8 @@ paths:
           description: >-
             A saída clínica gerada pelo mapeamento não atende ao contrato FHIR R4 ou a configuração
             de conversão ativa não pôde ser interpretada (`CONFIG_ATIVA_INVALIDA`).
-            Retorna um OperationOutcome com issue.code `exception`.
+            Se a gravação do desfecho da transmissão falhar após validar o Bundle, o Gateway retorna
+            somente OperationOutcome, sem Bundle. Em ambos os casos, issue.code é `exception`.
           content:
             application/json:
               schema:
@@ -93,11 +97,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
         '503':
           description: >-
             Configuração ativa ausente retorna issue.code `processing` e o diagnóstico `SEM_CONFIG_ATIVA`.
             Banco de configurações indisponível retorna issue.code `transient` e o diagnóstico
-            `BANCO_INDISPONIVEL`.
+            `BANCO_INDISPONIVEL`. Se a gravação inicial da auditoria de transmissão falhar,
+            o Gateway não envia o pedido ao laboratório e retorna OperationOutcome com
+            issue.code `transient` e diagnóstico `AUDITORIA_INDISPONIVEL`.
           content:
             application/json:
               schema:
@@ -106,7 +115,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
         '504':
-          description: Tempo limite (timeout) excedido na comunicação com o laboratório.
+          description: Tempo limite configurado para o laboratório excedido (lab.client.timeout-ms, máximo de 30000 ms).
           content:
             application/json:
               schema:
@@ -114,16 +123,29 @@ paths:
             application/fhir+json:
               schema:
                 $ref: '#/components/schemas/OperationOutcome'
+        '415':
+          description: Content-Type de entrada não suportado; retorna OperationOutcome com issue.code not-supported.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
 
   /api/config:
     post:
       summary: Salvar e ativar nova versão de configuração de mapeamento
+      description: Exige ADMINISTRADOR ou EDITOR, HTTP Basic e token CSRF.
+      security:
+        - basicAuth: []
       requestBody:
         required: true
+        description: O controller aceita JSON como texto também em outros Content-Types.
         content:
           application/json:
             schema:
               type: object
+          '*/*':
+            schema:
+              type: string
       responses:
         '201':
           description: Configuração validada, persistida e marcada como ativa.
@@ -143,19 +165,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErroConfigInvalida'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '500':
+          $ref: '#/components/responses/ErroInternoConfig'
 
   /api/config/validar:
     post:
       summary: Validar configuração de mapeamento sem persistir
+      description: Exige ADMINISTRADOR ou EDITOR, HTTP Basic e token CSRF.
+      security:
+        - basicAuth: []
       requestBody:
         required: true
+        description: O controller aceita JSON como texto também em outros Content-Types.
         content:
           application/json:
             schema:
               type: object
+          '*/*':
+            schema:
+              type: string
       responses:
         '200':
-          description: Configuração válida (`{"valida": true}`).
+          description: 'Configuração válida (`{"valida": true}`).'
           content:
             application/json:
               schema:
@@ -176,20 +211,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErroConfigInvalida'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '500':
+          $ref: '#/components/responses/ErroInternoConfig'
 
   /api/config/testar:
     post:
       summary: Testar conversão com rascunho de configuração sem persistir
+      security:
+        - basicAuth: []
       description: >-
         Valida a requisição e o rascunho de configuração enviados e executa o motor de conversão sobre
         `exemploJson` no sentido informado, sem alterar a configuração ativa, sem registrar auditoria
-        e sem acionar o laboratório remoto.
+        e sem acionar o laboratório remoto. Exige ADMINISTRADOR ou EDITOR, HTTP Basic e token CSRF.
       requestBody:
         required: true
+        description: O controller aceita JSON como texto também em outros Content-Types.
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/RequisicaoTesteConversao'
+          '*/*':
+            schema:
+              type: string
       responses:
         '200':
           description: Conversão de teste concluída com sucesso.
@@ -217,19 +264,45 @@ paths:
                 oneOf:
                   - $ref: '#/components/schemas/ErroConfigInvalida'
                   - $ref: '#/components/schemas/ErroFalhaConversao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '500':
+          $ref: '#/components/responses/ErroInternoConfig'
 
   /api/config/ativa:
     get:
       summary: Consultar configuração de mapeamento ativa
+      description: Exige ADMINISTRADOR ou EDITOR com HTTP Basic.
+      security:
+        - basicAuth: []
       responses:
         '200':
           description: Retorna a versão ativa e seu conteúdo JSON.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigAtiva'
         '404':
           description: Nenhuma configuração ativa cadastrada (SEM_CONFIG_ATIVA).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErroSemConfigAtiva'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '500':
+          $ref: '#/components/responses/ErroInternoConfig'
 
   /api/config/versoes:
     get:
       summary: Listar versões de configuração registradas
+      description: Exige ADMINISTRADOR ou EDITOR com HTTP Basic.
+      security:
+        - basicAuth: []
       responses:
         '200':
           description: Lista de versões ordenadas da mais recente para a mais antiga.
@@ -239,10 +312,69 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ConfigVersaoResumo'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '500':
+          $ref: '#/components/responses/ErroInternoConfig'
+
+  /api/config/versoes/{versao}/reativar:
+    post:
+      summary: Reativar uma versão histórica de configuração
+      description: >-
+        Administradores e editores autenticados podem reativar uma versão existente. O servidor
+        revalida a configuração e registra a troca na auditoria. Se a versão já estiver ativa,
+        retorna seu resumo e mantém o histórico de ativações.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: versao
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+        - name: X-XSRF-TOKEN
+          in: header
+          required: true
+          description: Token retornado por GET /api/auth/me, enviado junto com o cookie XSRF-TOKEN.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Resumo da versão ativa, com os dados de criação originais.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigVersaoResumo'
+        '400':
+          description: Número de versão inválido ou configuração histórica com sintaxe inválida.
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '404':
+          description: Versão inexistente (VERSAO_NAO_ENCONTRADA).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErroVersaoNaoEncontrada'
+        '422':
+          description: A configuração histórica não passa na validação atual (CONFIG_INVALIDA).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErroConfigInvalida'
+        '500':
+          $ref: '#/components/responses/ErroInternoConfig'
 
   /api/auditoria:
     get:
       summary: Consultar trilha de auditoria das ativações de configuração
+      description: Exige ADMINISTRADOR com HTTP Basic. Lista alterações de mapeamento, não transmissões clínicas.
+      security:
+        - basicAuth: []
       responses:
         '200':
           description: Histórico de alterações de versão ativa.
@@ -251,10 +383,345 @@ paths:
               schema:
                 type: array
                 items:
-                  type: object
+                  $ref: '#/components/schemas/AuditoriaMapeamentoResumo'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '500':
+          $ref: '#/components/responses/ErroInternoConfig'
+
+  /api/auditoria/transmissoes:
+    get:
+      summary: Consultar eventos de transmissão clínica
+      description: >-
+        Exige ADMINISTRADOR com HTTP Basic. Lista metadados de transmissão sem payload clínico,
+        ordenados por ocorridoEm e id em ordem decrescente.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          required: false
+          description: Número de registros por página, limitado a 100 pelo servidor.
+          schema:
+            type: integer
+            minimum: 1
+            default: 50
+      responses:
+        '200':
+          description: Página de eventos de transmissão.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaTransmissoes'
+        '401':
+          description: Credenciais ausentes ou inválidas.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '403':
+          description: Acesso negado para usuário sem papel ADMINISTRADOR.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+
+  /api/auth/me:
+    get:
+      summary: Consultar identidade e obter token CSRF
+      description: Exige ADMINISTRADOR ou EDITOR com HTTP Basic. Não cria sessão HTTP.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Identidade autenticada e token CSRF para escritas administrativas.
+          headers:
+            X-XSRF-TOKEN:
+              description: Enviar com o cookie XSRF-TOKEN nos POST/PATCH administrativos.
+              schema:
+                type: string
+            Set-Cookie:
+              description: Cookie XSRF-TOKEN com SameSite=Strict.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsuarioAtual'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+
+  /api/usuarios:
+    get:
+      summary: Listar usuários
+      description: Exige ADMINISTRADOR com HTTP Basic. Não retorna senhas nem hashes.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Usuários em ordem alfabética de login.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UsuarioResumo'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+    post:
+      summary: Cadastrar usuário
+      description: Exige ADMINISTRADOR, HTTP Basic e token CSRF.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CadastroUsuario'
+      responses:
+        '201':
+          description: Usuário cadastrado; a senha não aparece na resposta.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsuarioResumo'
+        '400':
+          description: Dados de cadastro inválidos ou JSON ilegível.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '409':
+          description: Login já cadastrado (issue.code duplicate).
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '415':
+          description: Content-Type de cadastro não suportado.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+
+  /api/usuarios/{id}/desativar:
+    patch:
+      summary: Desativar usuário
+      description: Exige ADMINISTRADOR, HTTP Basic e token CSRF.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Usuário desativado, inclusive quando já estava inativo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsuarioResumo'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          description: CSRF inválido, papel insuficiente ou tentativa de desativar a própria conta.
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
+        '404':
+          description: Usuário não encontrado (issue.code not-found).
+          content:
+            application/fhir+json:
+              schema:
+                $ref: '#/components/schemas/OperationOutcome'
 
 components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+  responses:
+    NaoAutenticado:
+      description: Credenciais ausentes ou inválidas (OperationOutcome com issue.code login).
+      content:
+        application/fhir+json:
+          schema:
+            $ref: '#/components/schemas/OperationOutcome'
+    AcessoNegado:
+      description: Acesso negado ou token CSRF inválido (OperationOutcome com issue.code forbidden).
+      content:
+        application/fhir+json:
+          schema:
+            $ref: '#/components/schemas/OperationOutcome'
+    ErroInternoConfig:
+      description: Falha interna na API de configuração, sem alteração confirmada.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErroInternoConfig'
   schemas:
+    UsuarioAtual:
+      type: object
+      required: [usuario, papel]
+      properties:
+        usuario:
+          type: string
+        papel:
+          type: string
+          enum: [ADMINISTRADOR, EDITOR]
+
+    UsuarioResumo:
+      type: object
+      required: [id, login, papel, ativo]
+      properties:
+        id:
+          type: integer
+          format: int64
+        login:
+          type: string
+        papel:
+          type: string
+          enum: [ADMINISTRADOR, EDITOR]
+        ativo:
+          type: boolean
+
+    CadastroUsuario:
+      type: object
+      required: [login, senha, papel]
+      properties:
+        login:
+          type: string
+          maxLength: 100
+        senha:
+          type: string
+          format: password
+          writeOnly: true
+          description: Senha não vazia de até 72 bytes em UTF-8.
+        papel:
+          type: string
+          enum: [ADMINISTRADOR, EDITOR]
+
+    ConfigAtiva:
+      type: object
+      required: [versao, conteudo]
+      properties:
+        versao:
+          type: integer
+        conteudo:
+          type: string
+          description: Conteúdo da configuração ativa serializado em JSON.
+
+    ErroSemConfigAtiva:
+      type: object
+      required: [erro, mensagem]
+      properties:
+        erro:
+          type: string
+          enum: [SEM_CONFIG_ATIVA]
+        mensagem:
+          type: string
+
+    ErroVersaoNaoEncontrada:
+      type: object
+      required: [erro, mensagem]
+      properties:
+        erro:
+          type: string
+          enum: [VERSAO_NAO_ENCONTRADA]
+        mensagem:
+          type: string
+
+    ErroInternoConfig:
+      type: object
+      required: [erro, mensagem]
+      properties:
+        erro:
+          type: string
+          enum: [ERRO_INTERNO]
+        mensagem:
+          type: string
+
+    AuditoriaMapeamentoResumo:
+      type: object
+      required: [datahora, versaoAtual, responsavel]
+      properties:
+        datahora:
+          type: string
+          format: date-time
+        versaoAtual:
+          type: integer
+        versaoAnterior:
+          type: integer
+          nullable: true
+        responsavel:
+          type: string
+
+    PaginaTransmissoes:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventoTransmissao'
+        page:
+          type: object
+          properties:
+            size:
+              type: integer
+            number:
+              type: integer
+            totalElements:
+              type: integer
+              format: int64
+            totalPages:
+              type: integer
+
+    EventoTransmissao:
+      type: object
+      required: [id, ocorridoEm]
+      properties:
+        id:
+          type: string
+          format: uuid
+        ocorridoEm:
+          type: string
+          format: date-time
+        versaoConfiguracao:
+          type: integer
+          nullable: true
+        statusHttp:
+          type: integer
+          nullable: true
+        etapaFalha:
+          type: string
+          nullable: true
+        codigoFalha:
+          type: string
+          nullable: true
+
     HealthStatus:
       type: object
       properties:
@@ -487,4 +954,4 @@ components:
                 example: CAMPO_OBRIGATORIO
               mensagem:
                 type: string
-                example: CAMPO_OBRIGATORIO: Campo obrigatório ausente
+                example: 'CAMPO_OBRIGATORIO: Campo obrigatório ausente'

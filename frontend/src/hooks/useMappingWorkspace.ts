@@ -970,6 +970,144 @@ export function useMappingWorkspace(
     }
   }, [catalogoFhir, draftConfig, gateway]);
 
+  const podeReativarVersao = !gateway.modoMock && estadoConexao !== 'ERRO_CONSULTA';
+
+  const reativarVersao = useCallback(
+    async (versao: number) => {
+      if (gateway.modoMock) {
+        setResultadoOperacao({
+          acao: 'REATIVAR',
+          sucesso: false,
+          timestamp: new Date().toISOString(),
+          mensagemResumo:
+            'Reativação de versão histórica indisponível no modo mock local.',
+          erros: [
+            {
+              local: 'Modo Mock Local',
+              motivo:
+                'Conecte ao servidor Spring Boot para reativar versões históricas.',
+              severidade: 'ERRO',
+            },
+          ],
+          avisos: [],
+        });
+        return;
+      }
+
+      if (estadoConexao === 'ERRO_CONSULTA') {
+        setResultadoOperacao({
+          acao: 'REATIVAR',
+          sucesso: false,
+          timestamp: new Date().toISOString(),
+          mensagemResumo:
+            'Reativação bloqueada porque a interface está offline.',
+          erros: [
+            {
+              local: 'API /api/config/versoes',
+              motivo:
+                'Restabeleça a conexão com o servidor antes de reativar uma versão histórica.',
+              severidade: 'ERRO',
+            },
+          ],
+          avisos: [],
+        });
+        return;
+      }
+
+      if (!Number.isInteger(versao) || versao < 1 || versao > 2147483647) {
+        setResultadoOperacao({
+          acao: 'REATIVAR',
+          sucesso: false,
+          timestamp: new Date().toISOString(),
+          mensagemResumo: 'Número de versão inválido para reativação.',
+          erros: [
+            {
+              local: 'Versão solicitada',
+              motivo: 'Informe um número de versão inteiro positivo válido.',
+              severidade: 'ERRO',
+            },
+          ],
+          avisos: [],
+        });
+        return;
+      }
+
+      setCarregando(true);
+      try {
+        const res = await gateway.reativarVersao(versao);
+        if (!res.sucesso) {
+          setResultadoOperacao(res);
+          return;
+        }
+
+        const numeroVersao = res.versaoReativada?.versao ?? versao;
+        try {
+          const ativaAtualizada = serializarConfigParaContrato(
+            await gateway.buscarConfiguracaoAtiva()
+          );
+          setActiveConfig(structuredClone(ativaAtualizada));
+          setDraftConfig(structuredClone(ativaAtualizada));
+          setOrdemLegadoPorContexto({});
+          setEstadoConexao('SINCRONIZADO');
+          setResultadoOperacao({
+            ...res,
+            mensagemResumo: `Versão ${numeroVersao} reativada e configuração ativa recarregada.`,
+          });
+        } catch (errReload: unknown) {
+          if (errReload instanceof NaoAutenticadoError) {
+            return;
+          }
+          setResultadoOperacao({
+            acao: 'REATIVAR',
+            sucesso: false,
+            timestamp: new Date().toISOString(),
+            mensagemResumo: `Versão ${numeroVersao} reativada no servidor, mas falhou o recarregamento da configuração ativa.`,
+            erros: [
+              {
+                local: 'Recarga da configuração ativa (/api/config/ativa)',
+                motivo:
+                  errReload instanceof Error && errReload.message
+                    ? errReload.message
+                    : 'Não foi possível recarregar a configuração ativa após a reativação.',
+                severidade: 'ERRO',
+              },
+            ],
+            avisos: [
+              {
+                local: 'Editor desatualizado',
+                motivo:
+                  'O editor ainda exibe a configuração anterior; recarregue antes de editar ou salvar para não sobrescrever a versão reativada.',
+                severidade: 'AVISO',
+              },
+            ],
+          });
+        }
+      } catch (err: unknown) {
+        if (err instanceof NaoAutenticadoError) {
+          return;
+        }
+        setResultadoOperacao({
+          acao: 'REATIVAR',
+          sucesso: false,
+          timestamp: new Date().toISOString(),
+          mensagemResumo:
+            'Falha ao reativar versão. A configuração ativa anterior permanece em uso.',
+          erros: [
+            {
+              local: `API (POST /api/config/versoes/${versao}/reativar)`,
+              motivo: 'Servidor indisponível ou erro de rede.',
+              severidade: 'ERRO',
+            },
+          ],
+          avisos: [],
+        });
+      } finally {
+        setCarregando(false);
+      }
+    },
+    [estadoConexao, gateway]
+  );
+
   return {
     activeConfig,
     draftConfig,
@@ -1007,5 +1145,7 @@ export function useMappingWorkspace(
     validarMapeamento,
     testarMapeamento,
     salvarMapeamento,
+    podeReativarVersao,
+    reativarVersao,
   };
 }

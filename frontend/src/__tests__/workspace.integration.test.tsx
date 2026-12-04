@@ -10,11 +10,19 @@ import { MappingCanvas } from '../components/mapping/MappingCanvas';
 import { CONFIG_INICIAL_SINTETICA, EXEMPLOS_SINTETICOS } from '../data/syntheticExamples';
 import { FHIR_CATALOG } from '../data/fhirCatalog';
 import { useMappingWorkspace } from '../hooks/useMappingWorkspace';
+import { httpAuthApi, codificarBasicAuth, limparCredencialBasic, type AuthGateway } from '../services/authApi';
 import { httpMappingApi } from '../services/httpMappingApi';
 import { mappingGateway, SemConfigAtivaError } from '../services/mappingGateway';
 import { criarMockMappingApi } from '../services/mockMappingApi';
 import { MAPEAMENTO_BASICO_TESTE } from '../test/mapeamentoBasico';
 import type { MapeamentoConfig } from '../types/domain';
+
+function criarAuthHttpParaTeste(): AuthGateway {
+  return {
+    ...httpAuthApi,
+    modoAutenticacaoAtivo: true,
+  };
+}
 
 function carregarMapeamentoBasico() {
   vi.spyOn(mappingGateway, 'buscarConfiguracaoAtiva').mockResolvedValue(MAPEAMENTO_BASICO_TESTE);
@@ -29,6 +37,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
+  limparCredencialBasic();
 });
 
 describe('Integração de Workspace (App.tsx)', () => {
@@ -628,32 +638,55 @@ describe('Integração de Workspace (App.tsx)', () => {
         expect(within(tabela).queryByRole('button', { name: /^Copiar/ })).not.toBeInTheDocument();
       }
       expect(guia.queryByRole('button', { name: 'Copiar $.identifier[0].value' })).not.toBeInTheDocument();
-      const transformacao = guia.getByText('Converter ou formatar valor (TRANSFORMACAO)').closest('summary')!;
-      fireEvent.click(transformacao);
-      const catalogo = within(transformacao.closest('details')!);
-      expect(catalogo.getAllByRole('heading', { level: 4 }).map((titulo) => titulo.textContent)).toEqual([
-        'apenas_numeros — Limpar identificadores',
-        'para_decimal — Converter texto em número',
-        'formatar_data(...) — Converter datas, horas e fusos',
+      expect(
+        guia.queryByText(
+          /YAML|motor Java|Ida e volta na simulação do editor|_inverso|Aplicar inversa automaticamente|Resumo:/i
+        )
+      ).not.toBeInTheDocument();
+      expect(guia.queryByRole('columnheader', { name: 'Como configurar' })).not.toBeInTheDocument();
+      expect(guia.getByRole('columnheader', { name: 'Quando usar' })).toBeInTheDocument();
+
+      const botaoTransformacao = guia.getByRole('button', { name: /^Transformações nativas/i });
+      expect(botaoTransformacao).toHaveAttribute('aria-expanded', 'true');
+      const catalogo = within(
+        document.getElementById(botaoTransformacao.getAttribute('aria-controls')!)!
+      );
+      expect(catalogo.getAllByRole('heading', { level: 5 }).map((titulo) => titulo.textContent)).toEqual([
+        'Limpar identificadores',
+        'Converter texto em número',
+        'Converter datas, horas e fusos',
       ]);
-      expect(catalogo.getByText('"001024"')).toBeVisible();
+      expect(catalogo.getByText('"0010249"')).toBeVisible();
       expect(catalogo.getByText('92.4')).toBeVisible();
       expect(catalogo.getByText('formatar_data(dd/MM/uuuu, uuuu-MM-dd)')).toBeVisible();
       expect(catalogo.getByText('"20260114 233000"')).toBeVisible();
-      expect(catalogo.getByText(/zonaOrigem=America\/Fortaleza, zonaDestino=UTC/)).toBeVisible();
+      expect(
+        catalogo.getByText(
+          'formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, zonaOrigem=America/Fortaleza, zonaDestino=UTC)'
+        )
+      ).toBeVisible();
       expect(catalogo.queryByText(/data_para_iso|iso_para_data|exige uma versão do motor compatível/i)).not.toBeInTheDocument();
 
-      const jsonata = guia.getByText('Fórmulas com JSONata').closest('summary')!;
-      fireEvent.click(jsonata);
-      expect(guia.getByRole('link', { name: 'Experimentar no Try JSONata' })).toHaveAttribute('target', '_blank');
-      expect(guia.getByRole('link', { name: 'Documentação oficial do JSONata' })).toHaveAttribute('rel', 'noopener noreferrer');
+      fireEvent.click(botaoTransformacao);
+      expect(botaoTransformacao).toHaveAttribute('aria-expanded', 'false');
 
-      const condicao = guia.getByText('Obrigatoriedade condicional (condicaoObrigatoriedade)').closest('summary')!;
-      fireEvent.click(condicao);
-      expect(condicao.closest('details')).toHaveTextContent(/2\.048 caracteres.*250 ms.*64 níveis/i);
+      const botaoJsonata = guia.getByRole('button', { name: /^Fórmulas com JSONata/i });
+      expect(botaoJsonata).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(botaoJsonata);
+      expect(botaoJsonata).toHaveAttribute('aria-expanded', 'true');
+      const painelJsonata = within(
+        document.getElementById(botaoJsonata.getAttribute('aria-controls')!)!
+      );
+      expect(painelJsonata.getByText(/2\.048 caracteres/i)).toBeVisible();
+      expect(guia.getByRole('link', { name: /Experimentar no Try JSONata/i })).toHaveAttribute('target', '_blank');
+      expect(guia.getByRole('link', { name: /Documentação oficial do JSONata/i })).toHaveAttribute('rel', 'noopener noreferrer');
 
-      const exemplos = guia.getByText('Exemplos JSON completos e tabela de erros').closest('summary')!;
-      fireEvent.click(exemplos);
+      const botaoCondicao = guia.getByRole('button', { name: /^Obrigatoriedade condicional/i });
+      expect(botaoCondicao).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(guia.getByRole('button', { name: 'Expandir todos' }));
+      expect(botaoCondicao).toHaveAttribute('aria-expanded', 'true');
+      expect(guia.getByRole('button', { name: 'Recolher todos' })).toBeInTheDocument();
+
       for (const codigo of [
         'CAMPO_OBRIGATORIO',
         'CODIGO_SEM_EQUIVALENCIA',
@@ -661,11 +694,15 @@ describe('Integração de Workspace (App.tsx)', () => {
         'CONFIGURACAO_INVALIDA',
         'DESTINO_CONFLITANTE',
       ]) {
-        expect(within(exemplos.closest('details')!).getAllByText(codigo).length).toBeGreaterThan(0);
+        expect(guia.getAllByText(codigo).length).toBeGreaterThan(0);
       }
 
-      fireEvent.click(guia.getByRole('button', { name: 'Copiar fórmula · decidir com se, então e senão' }));
-      expect(clipboard).toHaveBeenLastCalledWith(expect.stringContaining('$exists($valor)'));
+      fireEvent.click(
+        guia.getByRole('button', {
+          name: /copiar expressão · exemplo 1 · combinar valor e unidade usando \$valor e \$raiz/i,
+        })
+      );
+      expect(clipboard).toHaveBeenLastCalledWith("$string($valor) & ' ' & $raiz.valueQuantity.unit");
       fireEvent.click(guia.getByRole('button', { name: 'Copiar mapeamentoconfig de observation' }));
       expect(JSON.parse(clipboard.mock.lastCall![0]).mapeamentos[0].recurso).toBe('Observation');
       await waitFor(() => expect(guia.getAllByText('Copiado!')).toHaveLength(2));
@@ -1323,5 +1360,300 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(
       configPreview.dominios.find((d) => d.nome === 'tab_unidade_p2_inverso')?.equivalencia
     ).toEqual({ 'mg/dl': 'MG' });
+  });
+
+  it('importa os três exemplos JSON completos do guia, valida cada um e carrega suas regras no RuleDrawer', async () => {
+    const clipboard = vi.fn().mockResolvedValue(undefined);
+    const propriedade = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: clipboard },
+    });
+
+    try {
+      const { container } = render(<App />);
+      await screen.findByText(/8 conexões ativas/i);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Guia do mapeamento' }));
+      const guia = within(screen.getByRole('region', { name: 'Como configurar um mapeamento' }));
+
+      const botoesExemplos = [
+        'Copiar exemplo json · transformacao',
+        'Copiar exemplo json · expressao',
+        'Copiar exemplo json · obrigatoriedade condicional',
+      ] as const;
+      const jsonsCopiados: string[] = [];
+      for (const rotulo of botoesExemplos) {
+        fireEvent.click(guia.getByRole('button', { name: rotulo }));
+        await waitFor(() => expect(clipboard).toHaveBeenCalledTimes(jsonsCopiados.length + 1));
+        jsonsCopiados.push(String(clipboard.mock.lastCall?.[0]));
+      }
+
+      for (const [idx, conteudo] of jsonsCopiados.entries()) {
+        fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+        expect(container.querySelector('input[type="file"]')?.getAttribute('accept')).toBe(
+          '.json,application/json'
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
+        const arquivo = new File([conteudo], `exemplo-guia-${idx + 1}.json`, {
+          type: 'application/json',
+        });
+        fireEvent.change(container.querySelector('input[type="file"]')!, {
+          target: { files: [arquivo] },
+        });
+        await screen.findByText(/Configuração carregada no rascunho/);
+
+        const parsed = JSON.parse(conteudo) as MapeamentoConfig;
+        const recurso = parsed.mapeamentos[0]!.recurso;
+        const sentido = parsed.mapeamentos[0]!.toFHIR.length > 0 ? 'Legado → FHIR' : 'FHIR → Legado';
+        fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+        fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {
+          target: { value: recurso },
+        });
+        fireEvent.click(screen.getByRole('button', { name: sentido }));
+        fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+        await screen.findByText(/Validação local \(mock\) concluída sem erros/i);
+      }
+
+      // O 3º exemplo importado é Observation com para_decimal + condicaoObrigatoriedade
+      fireEvent.click(screen.getByRole('button', { name: /Converter ou formatar valor.*valueQuantity\.value/i }));
+      const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+      expect(drawer.getByRole('textbox', { name: 'Parâmetro da transformação' })).toHaveValue(
+        'para_decimal'
+      );
+      expect(drawer.getByRole('textbox', { name: 'Condição de obrigatoriedade' })).toHaveValue(
+        "situacao = 'LIBERADO'"
+      );
+      fireEvent.click(drawer.getByRole('button', { name: /Fechar/i }));
+    } finally {
+      if (propriedade) Object.defineProperty(navigator, 'clipboard', propriedade);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('bloqueia a ação Reativar versão no modo mock e quando offline', async () => {
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+    expect(screen.getByRole('button', { name: 'Reativar versão' })).toBeDisabled();
+
+    const gatewayMock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const { result } = renderHook(() => useMappingWorkspace(gatewayMock, FHIR_CATALOG));
+    await waitFor(() => expect(result.current.carregando).toBe(false));
+    await act(async () => {
+      await result.current.reativarVersao(1);
+    });
+    expect(result.current.resultadoOperacao).toMatchObject({
+      acao: 'REATIVAR',
+      sucesso: false,
+      mensagemResumo: expect.stringContaining('modo mock local'),
+    });
+
+    vi.spyOn(httpMappingApi, 'buscarConfiguracaoAtiva').mockRejectedValueOnce(new Error('HTTP 503'));
+    render(<App gateway={httpMappingApi} />);
+    await screen.findByText(/modo offline/i);
+    const botoesReativar = screen.getAllByRole('button', { name: 'Reativar versão' });
+    expect(botoesReativar.every((btn) => (btn as HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it.each([
+    { usuario: 'editor', papel: 'EDITOR' as const, senha: 'senha-editor', token: 'csrf-editor-reativar' },
+    { usuario: 'administrador', papel: 'ADMINISTRADOR' as const, senha: 'senha-admin', token: 'csrf-admin-reativar' },
+  ])('reativa versão histórica (200) para $papel na tela de Mapeamento e recarrega a configuração ativa', async ({ usuario, papel, senha, token }) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario, papel }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': token },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: usuario } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: senha } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    const botaoReativar = screen.getByRole('button', { name: 'Reativar versão' });
+    expect(botaoReativar).toBeEnabled();
+    fireEvent.click(botaoReativar);
+
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '0' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+    expect(modal.getByRole('alert')).toHaveTextContent(/inteiro positivo/i);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            versao: 1,
+            ativa: true,
+            validada: true,
+            criadoEm: '2026-12-01T10:00:00',
+            criadoPor: 'editor',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ versao: 1, conteudo: JSON.stringify(MAPEAMENTO_BASICO_TESTE) }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const status = within(await screen.findByRole('status'));
+    expect(status.getByText('Versão 1 reativada e configuração ativa recarregada.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+
+    const chamadaReativar = fetchSpy.mock.calls.find(
+      ([url]) => url === '/api/config/versoes/1/reativar'
+    );
+    expect(chamadaReativar?.[1]).toMatchObject({
+      method: 'POST',
+      headers: {
+        Authorization: codificarBasicAuth(usuario, senha),
+        'X-XSRF-TOKEN': token,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(MAPEAMENTO_BASICO_TESTE);
+  });
+
+  it('trata erro 404 VERSAO_NAO_ENCONTRADA e 403 OperationOutcome na reativação preservando a configuração ativa', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-404' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          erro: 'VERSAO_NAO_ENCONTRADA',
+          mensagem: 'Versão de configuração não encontrada',
+        }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '999999' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const alerta404 = within(await screen.findByRole('status'));
+    expect(alerta404.getByText('Versão 999999 não encontrada.')).toBeInTheDocument();
+    expect(alerta404.getByText('VERSAO_NAO_ENCONTRADA', { selector: 'code' })).toBeInTheDocument();
+    expect(alerta404.getByText(/Versão de configuração não encontrada/i)).toBeInTheDocument();
+    expect(fetchSpy.mock.calls.filter(([url]) => url === '/api/config/ativa')).toHaveLength(1);
+    expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          resourceType: 'OperationOutcome',
+          issue: [{ severity: 'error', code: 'forbidden', diagnostics: 'Acesso negado' }],
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/fhir+json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal403 = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal403.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal403.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const alerta403 = within(await screen.findByRole('status'));
+    expect(alerta403.getByText('Acesso negado ao tentar reativar a versão.')).toBeInTheDocument();
+    expect(alerta403.getByText('Acesso negado (HTTP 403)', { selector: 'code' })).toBeInTheDocument();
+    expect(alerta403.getByText(/Acesso negado$/i)).toBeInTheDocument();
+  });
+
+  it('exibe resumo de sucesso parcial quando POST reativar retorna 200 mas GET /api/config/ativa falha', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-p2' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            versao: 1,
+            ativa: true,
+            validada: true,
+            criadoEm: '2026-12-01T10:00:00',
+            criadoPor: 'editor',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const status = within(await screen.findByRole('status'));
+    expect(
+      status.getByText('Versão 1 reativada no servidor, mas falhou o recarregamento da configuração ativa.')
+    ).toBeInTheDocument();
+    expect(status.queryByText(/Modo offline/i)).not.toBeInTheDocument();
+    expect(
+      status.getByText('Recarga da configuração ativa (/api/config/ativa)', { selector: 'code' })
+    ).toBeInTheDocument();
+    expect(status.getByText(/Falha ao buscar configuração ativa \(HTTP 503\)/i)).toBeInTheDocument();
+    expect(status.getByText('Editor desatualizado')).toBeInTheDocument();
+    expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
   });
 });
