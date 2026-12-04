@@ -6,6 +6,7 @@ import {
 } from '../../services/authApi';
 import type {
   IdentidadeUsuario,
+  MetadadosPaginacao,
   RegistroAuditoriaConfig,
   RegistroAuditoriaTransmissao,
 } from '../../types/ui';
@@ -33,6 +34,10 @@ export function AuditPanel({ gateway, identidade }: Props) {
   const [registrosTransmissoes, setRegistrosTransmissoes] = useState<
     RegistroAuditoriaTransmissao[]
   >([]);
+  const [paginaTransmissoes, setPaginaTransmissoes] = useState(0);
+  const [paginacaoTransmissoes, setPaginacaoTransmissoes] = useState<MetadadosPaginacao | null>(
+    null
+  );
   const [carregando, setCarregando] = useState(false);
   const [acessoNegado, setAcessoNegado] = useState<string | null>(null);
   const [erroGeral, setErroGeral] = useState<string | null>(null);
@@ -52,19 +57,26 @@ export function AuditPanel({ gateway, identidade }: Props) {
         if (geracao !== versaoConsultaRef.current) return;
         setRegistrosConfig(lista);
       } else {
-        const lista = await gateway.consultarTransmissoes();
+        const resultado = await gateway.consultarTransmissoes(paginaTransmissoes);
         if (geracao !== versaoConsultaRef.current) return;
-        setRegistrosTransmissoes(lista);
+        setRegistrosTransmissoes(resultado.content);
+        setPaginacaoTransmissoes(resultado.page);
       }
     } catch (err: unknown) {
       if (geracao !== versaoConsultaRef.current) return;
       if (err instanceof AcessoNegadoError) {
         if (tipo === 'CONFIGURACAO') setRegistrosConfig([]);
-        else setRegistrosTransmissoes([]);
+        else {
+          setRegistrosTransmissoes([]);
+          setPaginacaoTransmissoes(null);
+        }
         setAcessoNegado(err.message);
       } else if (err instanceof NaoAutenticadoError) {
         if (tipo === 'CONFIGURACAO') setRegistrosConfig([]);
-        else setRegistrosTransmissoes([]);
+        else {
+          setRegistrosTransmissoes([]);
+          setPaginacaoTransmissoes(null);
+        }
       } else {
         setErroGeral('Não foi possível consultar os registros de auditoria no servidor.');
       }
@@ -73,7 +85,7 @@ export function AuditPanel({ gateway, identidade }: Props) {
         setCarregando(false);
       }
     }
-  }, [gateway, tipo]);
+  }, [gateway, tipo, paginaTransmissoes]);
 
   useEffect(() => {
     void carregar();
@@ -149,7 +161,12 @@ export function AuditPanel({ gateway, identidade }: Props) {
           <button
             type="button"
             aria-pressed={tipo === 'TRANSMISSOES'}
-            onClick={() => setTipo('TRANSMISSOES')}
+            onClick={() => {
+              if (tipo !== 'TRANSMISSOES') {
+                setPaginaTransmissoes(0);
+                setTipo('TRANSMISSOES');
+              }
+            }}
             className="rounded-md px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white aria-pressed:bg-white aria-pressed:text-blue-700 aria-pressed:shadow-xs sm:text-sm"
           >
             Transmissões clínicas
@@ -280,6 +297,46 @@ export function AuditPanel({ gateway, identidade }: Props) {
           )}
         </div>
       )}
+
+      {tipo === 'TRANSMISSOES' &&
+        !acessoNegado &&
+        !erroGeral &&
+        paginacaoTransmissoes !== null &&
+        (registrosTransmissoes.length > 0 || paginacaoTransmissoes.totalPages > 0) && (
+          <nav
+            aria-label="Paginação de transmissões clínicas"
+            className="mapping-surface flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm sm:px-6"
+          >
+            <p className="text-slate-600">
+              Página {paginacaoTransmissoes.number + 1} de{' '}
+              {Math.max(paginacaoTransmissoes.totalPages, 1)} ({paginacaoTransmissoes.totalElements}{' '}
+              {paginacaoTransmissoes.totalElements === 1 ? 'registro' : 'registros'})
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={carregando || paginacaoTransmissoes.number <= 0}
+                onClick={() =>
+                  setPaginaTransmissoes(Math.max(0, paginacaoTransmissoes.number - 1))
+                }
+                className="mapping-button"
+              >
+                Anterior
+              </button>
+              <button
+                type="button"
+                disabled={
+                  carregando ||
+                  paginacaoTransmissoes.number + 1 >= paginacaoTransmissoes.totalPages
+                }
+                onClick={() => setPaginaTransmissoes(paginacaoTransmissoes.number + 1)}
+                className="mapping-button"
+              >
+                Próxima
+              </button>
+            </div>
+          </nav>
+        )}
     </section>
   );
 }

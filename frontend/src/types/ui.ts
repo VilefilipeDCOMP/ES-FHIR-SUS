@@ -74,6 +74,18 @@ export interface RegistroAuditoriaTransmissao {
   codigoFalha: string | null;
 }
 
+export interface MetadadosPaginacao {
+  size: number;
+  number: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface PaginaAuditoriaTransmissoes {
+  content: RegistroAuditoriaTransmissao[];
+  page: MetadadosPaginacao;
+}
+
 export interface ResumoUsuario {
   id: number;
   login: string;

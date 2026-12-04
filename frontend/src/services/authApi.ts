@@ -2,6 +2,7 @@ import type {
   CadastroUsuarioPayload,
   ErroValidacao,
   IdentidadeUsuario,
+  PaginaAuditoriaTransmissoes,
   PapelUsuario,
   RegistroAuditoriaConfig,
   RegistroAuditoriaTransmissao,
@@ -235,7 +236,7 @@ export interface AuthGateway {
   restaurarSessao(): Promise<IdentidadeUsuario | null>;
   sair(): void;
   consultarAuditoria(): Promise<RegistroAuditoriaConfig[]>;
-  consultarTransmissoes(): Promise<RegistroAuditoriaTransmissao[]>;
+  consultarTransmissoes(pagina?: number): Promise<PaginaAuditoriaTransmissoes>;
   listarUsuarios(): Promise<ResumoUsuario[]>;
   cadastrarUsuario(dados: CadastroUsuarioPayload): Promise<ResumoUsuario>;
   desativarUsuario(id: number): Promise<ResumoUsuario>;
@@ -397,31 +398,67 @@ export const httpAuthApi: AuthGateway = {
     }));
   },
 
-  async consultarTransmissoes(): Promise<RegistroAuditoriaTransmissao[]> {
-    const body = await executarRequisicaoAuth('/auditoria/transmissoes', {
-      mensagemFalhaPadrao: 'Falha ao consultar auditoria de transmissões',
-    });
+  async consultarTransmissoes(pagina = 0): Promise<PaginaAuditoriaTransmissoes> {
+    const paginaNormalizada = Number.isInteger(pagina) && pagina >= 0 ? pagina : 0;
+    const body = await executarRequisicaoAuth(
+      `/auditoria/transmissoes?page=${paginaNormalizada}`,
+      {
+        mensagemFalhaPadrao: 'Falha ao consultar auditoria de transmissões',
+      }
+    );
 
     if (!ehObjetoPlano(body) || !Array.isArray(body.content)) {
       throw new Error('Resposta de /api/auditoria/transmissoes fora do contrato esperado.');
     }
 
-    return body.content.filter(ehObjetoPlano).map((item) => ({
-      id: typeof item.id === 'string' ? item.id : '',
-      ocorridoEm: typeof item.ocorridoEm === 'string' ? item.ocorridoEm : '',
-      versaoConfiguracao:
-        typeof item.versaoConfiguracao === 'number' && Number.isFinite(item.versaoConfiguracao)
-          ? item.versaoConfiguracao
-          : null,
-      statusHttp:
-        typeof item.statusHttp === 'number' && Number.isFinite(item.statusHttp)
-          ? item.statusHttp
-          : null,
-      etapaFalha:
-        typeof item.etapaFalha === 'string' && item.etapaFalha.trim() ? item.etapaFalha : null,
-      codigoFalha:
-        typeof item.codigoFalha === 'string' && item.codigoFalha.trim() ? item.codigoFalha : null,
-    }));
+    const content: RegistroAuditoriaTransmissao[] = body.content
+      .filter(ehObjetoPlano)
+      .map((item) => ({
+        id: typeof item.id === 'string' ? item.id : '',
+        ocorridoEm: typeof item.ocorridoEm === 'string' ? item.ocorridoEm : '',
+        versaoConfiguracao:
+          typeof item.versaoConfiguracao === 'number' && Number.isFinite(item.versaoConfiguracao)
+            ? item.versaoConfiguracao
+            : null,
+        statusHttp:
+          typeof item.statusHttp === 'number' && Number.isFinite(item.statusHttp)
+            ? item.statusHttp
+            : null,
+        etapaFalha:
+          typeof item.etapaFalha === 'string' && item.etapaFalha.trim() ? item.etapaFalha : null,
+        codigoFalha:
+          typeof item.codigoFalha === 'string' && item.codigoFalha.trim() ? item.codigoFalha : null,
+      }));
+
+    const pageObj = ehObjetoPlano(body.page) ? body.page : null;
+    const size =
+      pageObj && typeof pageObj.size === 'number' && Number.isFinite(pageObj.size)
+        ? pageObj.size
+        : 50;
+    const number =
+      pageObj && typeof pageObj.number === 'number' && Number.isFinite(pageObj.number)
+        ? pageObj.number
+        : paginaNormalizada;
+    const totalElements =
+      pageObj && typeof pageObj.totalElements === 'number' && Number.isFinite(pageObj.totalElements)
+        ? pageObj.totalElements
+        : content.length;
+    const totalPages =
+      pageObj && typeof pageObj.totalPages === 'number' && Number.isFinite(pageObj.totalPages)
+        ? pageObj.totalPages
+        : content.length > 0
+        ? 1
+        : 0;
+
+    return {
+      content,
+      page: {
+        size,
+        number,
+        totalElements,
+        totalPages,
+      },
+    };
   },
 
   async listarUsuarios(): Promise<ResumoUsuario[]> {
