@@ -1,6 +1,6 @@
 import { CONFIG_INICIAL_SINTETICA } from '../data/syntheticExamples';
 import type { MapeamentoConfig, RecursoFhir, SentidoTipo } from '../types/domain';
-import type { ErroValidacao } from '../types/ui';
+import type { ErroValidacao, ResumoVersaoConfig } from '../types/ui';
 import {
   interpretarLocalErro,
   serializarConfigParaContrato,
@@ -41,9 +41,9 @@ export async function safeParseJson<T>(res: Response): Promise<T | null> {
   }
 }
 
-function montarHeaders(comJson = false): Record<string, string> {
+function montarHeaders(comJson = false, comCsrf = comJson): Record<string, string> {
   const auth = obterCabecalhoAuth();
-  const csrf = comJson ? obterTokenCsrf() : null;
+  const csrf = comCsrf ? obterTokenCsrf() : null;
   const headers: Record<string, string> = {
     'X-Requested-With': 'XMLHttpRequest',
   };
@@ -173,6 +173,8 @@ function extrairConfigDeCorpo(body: unknown): MapeamentoConfig | null {
 }
 
 export const httpMappingApi: MappingGateway = {
+  modoMock: false,
+
   async buscarConfiguracaoAtiva(): Promise<MapeamentoConfig> {
     const res = await fetch(`${API_BASE}/ativa`, {
       headers: montarHeaders(false),
@@ -449,6 +451,99 @@ export const httpMappingApi: MappingGateway = {
       erros: [],
       avisos: Array.isArray(body?.avisos) ? (body.avisos as ErroValidacao[]) : [],
       configConfirmada: configRetornada ?? payload,
+    };
+  },
+
+  async reativarVersao(versao) {
+    if (!Number.isInteger(versao) || versao < 1 || versao > 2147483647) {
+      return {
+        acao: 'REATIVAR',
+        sucesso: false,
+        timestamp: new Date().toISOString(),
+        mensagemResumo: 'Número de versão inválido para reativação.',
+        erros: [
+          {
+            local: 'Versão solicitada',
+            motivo: 'Informe um número de versão inteiro positivo válido.',
+            severidade: 'ERRO',
+          },
+        ],
+        avisos: [],
+      };
+    }
+
+    const res = await fetch(`${API_BASE}/versoes/${versao}/reativar`, {
+      method: 'POST',
+      headers: montarHeaders(false, true),
+    });
+
+    if (!res.ok) {
+      const body = await safeParseJson<Record<string, unknown>>(res);
+      const erros = extrairErrosDoCorpo(body, res.status);
+      const codigoErro =
+        ehObjetoPlano(body) && typeof body.erro === 'string' ? body.erro : undefined;
+
+      let mensagemResumo = `Falha ao reativar a versão ${versao}. A configuração ativa anterior permanece em uso.`;
+      if (res.status === 401) {
+        mensagemResumo = 'Sessão inválida ou expirada ao tentar reativar a versão.';
+      } else if (res.status === 403) {
+        mensagemResumo = 'Acesso negado ao tentar reativar a versão.';
+      } else if (res.status === 404 || codigoErro === 'VERSAO_NAO_ENCONTRADA') {
+        mensagemResumo = `Versão ${versao} não encontrada.`;
+      } else if (codigoErro === 'CONFIG_INVALIDA' || codigoErro === 'CONFIG_SINTAXE') {
+        mensagemResumo = `A versão ${versao} possui inconsistências e não pode ser reativada.`;
+      }
+
+      return {
+        acao: 'REATIVAR',
+        sucesso: false,
+        timestamp: new Date().toISOString(),
+        mensagemResumo,
+        erros,
+        avisos: [],
+      };
+    }
+
+    const body = await safeParseJson<Record<string, unknown>>(res);
+    const versaoConfirmada =
+      ehObjetoPlano(body) &&
+      typeof body.versao === 'number' &&
+      Number.isInteger(body.versao) &&
+      body.ativa === true;
+
+    if (!versaoConfirmada) {
+      return {
+        acao: 'REATIVAR',
+        sucesso: false,
+        timestamp: new Date().toISOString(),
+        mensagemResumo: 'Servidor não confirmou explicitamente a reativação da versão.',
+        erros: [
+          {
+            local: `Contrato HTTP (/api/config/versoes/${versao}/reativar)`,
+            motivo: 'Resposta 2xx sem confirmação explícita da versão reativada ({ versao, ativa: true }).',
+            severidade: 'ERRO',
+          },
+        ],
+        avisos: [],
+      };
+    }
+
+    const versaoReativada: ResumoVersaoConfig = {
+      versao: body.versao as number,
+      ativa: true,
+      validada: body.validada === true,
+      criadoEm: typeof body.criadoEm === 'string' ? body.criadoEm : '',
+      criadoPor: typeof body.criadoPor === 'string' ? body.criadoPor : '',
+    };
+
+    return {
+      acao: 'REATIVAR',
+      sucesso: true,
+      timestamp: new Date().toISOString(),
+      mensagemResumo: `Versão ${versaoReativada.versao} reativada no servidor.`,
+      erros: [],
+      avisos: [],
+      versaoReativada,
     };
   },
 };
