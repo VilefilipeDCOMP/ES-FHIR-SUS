@@ -337,9 +337,23 @@ export function renomearDominioNaConfig(
   config: MapeamentoConfig,
   nomeAntigo: string,
   nomeNovo: string
-): { configAtualizada: MapeamentoConfig; regrasAtualizadas: number } {
+): { configAtualizada: MapeamentoConfig; regrasAtualizadas: number; erro?: string } {
   const next = structuredClone(config);
   const novoTrim = nomeNovo.trim();
+  if (!novoTrim) {
+    return {
+      configAtualizada: next,
+      regrasAtualizadas: 0,
+      erro: 'O nome do domínio não pode ser vazio.',
+    };
+  }
+  if (novoTrim !== nomeAntigo && next.dominios.some((d) => d.nome === novoTrim)) {
+    return {
+      configAtualizada: next,
+      regrasAtualizadas: 0,
+      erro: `Já existe um domínio com o nome "${novoTrim}".`,
+    };
+  }
   let regrasAtualizadas = 0;
 
   for (const dom of next.dominios) {
