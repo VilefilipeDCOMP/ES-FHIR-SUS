@@ -110,10 +110,17 @@ final class FormatacaoTemporal {
         boolean emAspas = false;
         int profundidadeOpcional = 0;
         List<int[]> niveis = new ArrayList<>();
-        niveis.add(new int[4]); // [temY, temG, temHora12, temAmPm]
+        niveis.add(new int[4]); // [temY, temG, temHora12, temPeriodoDia]
 
-        boolean temAno = false;
-        boolean temDia = false;
+        boolean temAnoProleptico = false;
+        boolean temAnoDaEra = false;
+        boolean temEra = false;
+        boolean temMes = false;
+        boolean temDiaDoMes = false;
+        boolean temDiaDoAno = false;
+        boolean temAnoSemana = false;
+        boolean temSemanaDoAno = false;
+        boolean temDiaDaSemana = false;
         boolean podeTerHora = false;
         boolean exigeHora = false;
         boolean podeTerFuso = false;
@@ -150,39 +157,69 @@ final class FormatacaoTemporal {
                 continue;
             }
 
+            boolean obrigatorio = profundidadeOpcional == 0;
             int[] atual = niveis.get(niveis.size() - 1);
             if (c == 'y') {
                 atual[0] = 1;
-                temAno = true;
+                if (obrigatorio) {
+                    temAnoDaEra = true;
+                }
             } else if (c == 'G') {
                 atual[1] = 1;
-            } else if (c == 'u' || c == 'Y') {
-                temAno = true;
-            } else if (c == 'd' || c == 'D' || c == 'E' || c == 'e' || c == 'c') {
-                temDia = true;
+                if (obrigatorio) {
+                    temEra = true;
+                }
+            } else if (c == 'u') {
+                if (obrigatorio) {
+                    temAnoProleptico = true;
+                }
+            } else if (c == 'M' || c == 'L') {
+                if (obrigatorio) {
+                    temMes = true;
+                }
+            } else if (c == 'd') {
+                if (obrigatorio) {
+                    temDiaDoMes = true;
+                }
+            } else if (c == 'D') {
+                if (obrigatorio) {
+                    temDiaDoAno = true;
+                }
+            } else if (c == 'Y') {
+                if (obrigatorio) {
+                    temAnoSemana = true;
+                }
+            } else if (c == 'w') {
+                if (obrigatorio) {
+                    temSemanaDoAno = true;
+                }
+            } else if (c == 'E' || c == 'e' || c == 'c') {
+                if (obrigatorio) {
+                    temDiaDaSemana = true;
+                }
             } else if (c == 'h' || c == 'K') {
                 atual[2] = 1;
                 podeTerHora = true;
-                if (profundidadeOpcional == 0) {
+                if (obrigatorio) {
                     exigeHora = true;
                 }
-            } else if (c == 'a') {
+            } else if (ehMarcadorPeriodoDia(c)) {
                 atual[3] = 1;
-                if (profundidadeOpcional == 0) {
+                if (obrigatorio) {
                     exigeHora = true;
                 }
             } else if (ehLetraResolucaoHora(c)) {
                 podeTerHora = true;
-                if (profundidadeOpcional == 0) {
+                if (obrigatorio) {
                     exigeHora = true;
                 }
             } else if (ehLetraComplementoHora(c)) {
-                if (profundidadeOpcional == 0) {
+                if (obrigatorio) {
                     exigeHora = true;
                 }
             } else if (ehLetraDeFuso(c)) {
                 podeTerFuso = true;
-                if (profundidadeOpcional == 0) {
+                if (obrigatorio) {
                     exigeFuso = true;
                 }
             }
@@ -195,9 +232,18 @@ final class FormatacaoTemporal {
         }
         if (validarHoraEstrita && raiz[2] != 0 && raiz[3] == 0) {
             throw new IllegalArgumentException(
-                    "Padrão de origem incompatível com modo estrito: use 'HH' ou inclua o marcador 'a' (AM/PM).");
+                    "Padrão de origem incompatível com modo estrito: use 'HH' ou inclua o marcador 'a' ou 'B' (AM/PM).");
         }
-        return new PadraoAnalisado(temAno && temDia, podeTerHora, exigeHora, podeTerFuso, exigeFuso);
+
+        boolean temAnoCalendario = temAnoProleptico || (temAnoDaEra && temEra);
+        boolean temDataCompleta = (temAnoCalendario && ((temMes && temDiaDoMes) || temDiaDoAno))
+                || (temAnoSemana && temSemanaDoAno && temDiaDaSemana);
+        return new PadraoAnalisado(temDataCompleta, podeTerHora, exigeHora, podeTerFuso, exigeFuso);
+    }
+
+    // Em Locale.ROOT + STRICT, 'B' (como 'a') desambigua 'h'/'K' e exige hora na formatação, mas não resolve LocalTime sozinho.
+    private static boolean ehMarcadorPeriodoDia(char c) {
+        return c == 'a' || c == 'B';
     }
 
     private static boolean ehLetraResolucaoHora(char c) {
@@ -205,17 +251,18 @@ final class FormatacaoTemporal {
     }
 
     private static boolean ehLetraComplementoHora(char c) {
-        return c == 'm' || c == 's' || c == 'S' || c == 'n' || c == 'B';
+        return c == 'm' || c == 's' || c == 'S' || c == 'n';
     }
 
     private static boolean ehLetraDeFuso(char c) {
-        return c == 'V' || c == 'z' || c == 'O' || c == 'X' || c == 'x' || c == 'Z';
+        return c == 'V' || c == 'z' || c == 'v' || c == 'O' || c == 'X' || c == 'x' || c == 'Z';
     }
 
     private static void validarCompatibilidade(
             PadraoAnalisado origem, PadraoAnalisado destino, boolean destinoFhir, Fusos zonas) {
         if (!origem.temDataCompleta()) {
-            throw new IllegalArgumentException("O formato de origem deve conter ano e dia.");
+            throw new IllegalArgumentException(
+                    "O formato de origem deve conter campos obrigatórios capazes de resolver uma data completa.");
         }
         if (destinoFhir && !origem.podeTerHora()) {
             throw new IllegalArgumentException("O destino FHIR_DATE_TIME exige formato de origem com data e hora.");
