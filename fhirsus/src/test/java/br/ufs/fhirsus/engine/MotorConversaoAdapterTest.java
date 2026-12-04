@@ -1,20 +1,32 @@
 package br.ufs.fhirsus.engine;
 
 import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
+import br.ufs.fhirsus.config.domain.ConfigInvalidaException;
+import br.ufs.fhirsus.config.domain.ConfigSintaxeException;
+import br.ufs.fhirsus.config.domain.ErroValidacao;
 import br.ufs.fhirsus.config.service.ConfigService;
+import br.ufs.fhirsus.exception.ConfiguracaoConversaoIndisponivelException;
 import br.ufs.fhirsus.map.FalhaConversao;
 import br.ufs.fhirsus.map.MapeamentoConfig;
 import br.ufs.fhirsus.map.SentidoConversao;
+import jakarta.persistence.PersistenceException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -332,5 +344,64 @@ class MotorConversaoAdapterTest {
         ObjectNode res2 = adapter.converter(entrada, "ServiceRequest", SentidoConversao.TO_LEGADO);
         assertEquals("PED-900", res2.path("pedidoV2").asText());
         assertFalse(res2.has("pedidoV1"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("falhasPersistencia")
+    @DisplayName("Deve traduzir falhas amplas de banco, transação e JPA para BANCO_INDISPONIVEL sem vazar detalhes internos")
+    void deveTraduzirFalhasDePersistenciaParaBancoIndisponivel(RuntimeException erroBanco) {
+        when(configService.ativaComoModelo()).thenThrow(erroBanco);
+
+        ConfiguracaoConversaoIndisponivelException falha = assertThrows(
+                ConfiguracaoConversaoIndisponivelException.class,
+                () -> adapter.obterConfiguracaoAtiva());
+
+        assertEquals(ConfiguracaoConversaoIndisponivelException.Motivo.BANCO_INDISPONIVEL, falha.getMotivo());
+        assertFalse(falha.getMessage().contains("segredo-sql"));
+        assertSame(erroBanco, falha.getCause());
+    }
+
+    private static Stream<RuntimeException> falhasPersistencia() {
+        return Stream.of(
+                new DataAccessResourceFailureException("segredo-sql conexao recusada"),
+                new QueryTimeoutException("segredo-sql timeout de consulta"),
+                new RecoverableDataAccessException("segredo-sql falha recuperavel"),
+                new CannotCreateTransactionException("segredo-sql falha ao abrir transacao"),
+                new PersistenceException("segredo-sql erro jpa")
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("falhasParseConfiguracao")
+    @DisplayName("Deve traduzir falhas de parse ou validade da configuração ativa para CONFIG_ATIVA_INVALIDA sem vazar detalhes")
+    void deveTraduzirFalhasDeParseParaConfiguracaoAtivaInvalida(RuntimeException erroConfig) {
+        when(configService.ativaComoModelo()).thenThrow(erroConfig);
+
+        ConfiguracaoConversaoIndisponivelException falha = assertThrows(
+                ConfiguracaoConversaoIndisponivelException.class,
+                () -> adapter.obterConfiguracaoAtiva());
+
+        assertEquals(ConfiguracaoConversaoIndisponivelException.Motivo.CONFIG_ATIVA_INVALIDA, falha.getMotivo());
+        assertFalse(falha.getMessage().contains("json-interno"));
+        assertSame(erroConfig, falha.getCause());
+    }
+
+    private static Stream<RuntimeException> falhasParseConfiguracao() {
+        return Stream.of(
+                new ConfigSintaxeException("Erro de JSON: json-interno inesperado", new RuntimeException("causa")),
+                new ConfigInvalidaException(List.of(new ErroValidacao("mapeamentos", "json-interno invalido")))
+        );
+    }
+
+    @Test
+    @DisplayName("Deve lançar SEM_CONFIG_ATIVA quando não houver configuração ativa no banco")
+    void deveLancarSemConfigAtivaQuandoOptionalVazio() {
+        when(configService.ativaComoModelo()).thenReturn(Optional.empty());
+
+        ConfiguracaoConversaoIndisponivelException falha = assertThrows(
+                ConfiguracaoConversaoIndisponivelException.class,
+                () -> adapter.obterConfiguracaoAtiva());
+
+        assertEquals(ConfiguracaoConversaoIndisponivelException.Motivo.SEM_CONFIG_ATIVA, falha.getMotivo());
     }
 }
