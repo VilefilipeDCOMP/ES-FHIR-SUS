@@ -25,6 +25,7 @@ public final class TentativaTransmissao {
     private final Consumer<TentativaTransmissao> registrarDesfecho;
     private Etapa etapa = Etapa.VALIDACAO_ENTRADA;
     private Integer versaoConfiguracao;
+    private boolean inicioGravado;
 
     public TentativaTransmissao(Consumer<TentativaTransmissao> registrarInicio,
                                Consumer<TentativaTransmissao> registrarDesfecho) {
@@ -43,6 +44,7 @@ public final class TentativaTransmissao {
     public void prepararDespacho() {
         marcarEtapa(Etapa.AUDITORIA_INICIAL);
         registrarInicio.accept(this);
+        inicioGravado = true;
         marcarEtapa(Etapa.LABORATORIO);
     }
 
@@ -65,5 +67,9 @@ public final class TentativaTransmissao {
 
     Integer versaoConfiguracao() {
         return versaoConfiguracao;
+    }
+
+    boolean inicioGravado() {
+        return inicioGravado;
     }
 }

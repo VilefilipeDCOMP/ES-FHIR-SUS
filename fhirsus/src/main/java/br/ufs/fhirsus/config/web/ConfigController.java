@@ -4,6 +4,7 @@ import br.ufs.fhirsus.config.entity.AuditoriaMapeamentoEntity;
 import br.ufs.fhirsus.config.entity.ConfigVersaoEntity;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.service.ConfigService;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +76,7 @@ public class ConfigController {
 
     private static Map<String, Object> resumo(AuditoriaMapeamentoEntity a) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("datahora", a.getDatahora().toString());
+        m.put("datahora", a.getDatahora().toInstant(ZoneOffset.UTC).toString());
         m.put("versaoAtual", a.getVersaoAtual());
         m.put("versaoAnterior", a.getVersaoAnterior());
         m.put("responsavel", a.getResponsavel());

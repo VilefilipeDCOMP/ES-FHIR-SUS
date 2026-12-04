@@ -144,7 +144,9 @@ class SegurancaIntegrationTest {
         assertThat(json.readTree(salvamento.body()).path("criadoPor").asText()).isEqualTo(EDITOR);
         var consulta = enviar(autenticada("/api/auditoria", ADMIN));
         assertThat(consulta.statusCode()).isEqualTo(200);
-        assertThat(json.readTree(consulta.body()).at("/0/responsavel").asText()).isEqualTo(EDITOR);
+        var registro = json.readTree(consulta.body()).path(0);
+        assertThat(registro.path("responsavel").asText()).isEqualTo(EDITOR);
+        assertThat(registro.path("datahora").asText()).endsWith("Z");
     }
 
     private HttpRequest.Builder salvarConfiguracao(String configuracao) {

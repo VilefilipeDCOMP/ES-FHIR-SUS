@@ -3,6 +3,7 @@ package br.ufs.fhirsus.auditoria;
 import br.ufs.fhirsus.auditoria.AuditoriaTransmissaoIndisponivelException.Momento;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -15,9 +16,11 @@ public class AuditoriaTransmissaoWeb implements HandlerInterceptor, WebMvcConfig
 
     private static final Logger log = LoggerFactory.getLogger(AuditoriaTransmissaoWeb.class);
     private final EventoTransmissaoRepository eventos;
+    private final DesfechoTransmissaoRepository desfechos;
 
-    AuditoriaTransmissaoWeb(EventoTransmissaoRepository eventos) {
+    AuditoriaTransmissaoWeb(EventoTransmissaoRepository eventos, DesfechoTransmissaoRepository desfechos) {
         this.eventos = eventos;
+        this.desfechos = desfechos;
     }
 
     @Override
@@ -34,21 +37,21 @@ public class AuditoriaTransmissaoWeb implements HandlerInterceptor, WebMvcConfig
     }
 
     private void registrarInicio(TentativaTransmissao tentativa) {
-        salvarObrigatorio(new EventoTransmissao(tentativa), Momento.INICIO);
+        salvarObrigatorio(tentativa.id(), Momento.INICIO, () -> eventos.save(new EventoTransmissao(tentativa)));
     }
 
     private void registrarSucesso(TentativaTransmissao tentativa) {
         var evento = new EventoTransmissao(tentativa);
         evento.concluir(HttpServletResponse.SC_OK, tentativa.etapa());
-        salvarObrigatorio(evento, Momento.DESFECHO);
+        salvarObrigatorio(tentativa.id(), Momento.DESFECHO, () -> desfechos.concluir(evento));
     }
 
-    private void salvarObrigatorio(EventoTransmissao evento, Momento momento) {
+    private void salvarObrigatorio(UUID id, Momento momento, Runnable gravar) {
         try {
-            eventos.save(evento);
+            gravar.run();
         } catch (RuntimeException falha) {
             log.warn("Falha na gravação da auditoria de transmissão. momento={} correlacao={}",
-                    momento, evento.getId());
+                    momento, id);
             throw new AuditoriaTransmissaoIndisponivelException(momento);
         }
     }
@@ -66,7 +69,11 @@ public class AuditoriaTransmissaoWeb implements HandlerInterceptor, WebMvcConfig
         int status = excecao != null && response.getStatus() < 400 ? 500 : response.getStatus();
         evento.concluir(status, tentativa.etapa());
         try {
-            eventos.save(evento);
+            if (tentativa.inicioGravado()) {
+                desfechos.concluir(evento);
+            } else {
+                eventos.save(evento);
+            }
         } catch (RuntimeException falha) {
             log.warn("Falha ao concluir auditoria de transmissão. correlacao={}", tentativa.id());
         }
