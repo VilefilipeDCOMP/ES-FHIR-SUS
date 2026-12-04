@@ -6,7 +6,7 @@ Módulo de interface para edição, validação, teste e versionamento de regras
 Este módulo implementa a interface do usuário para mapeamento bidirecional de dados laboratoriais, edição, validação estrutural em tempo de execução, teste de conversão e importação/exportação de configurações (UC-02, UC-04, RF002, RF006, RF009, RF011, RF012, RF013).
 
 - **Ambiente:** Local com dados sintéticos (`sistema-demo`).
-- **Autenticação:** Sem autenticação na interface atual.
+- **Autenticação:** Login HTTP Basic com token CSRF, credenciais mantidas na sessão do navegador e painel de auditoria para o papel `ADMINISTRADOR`.
 - **Regras do Motor:** edição visual de `DIRETA`, `DOMINIO`, `CONSTANTE`, `TRANSFORMACAO` (`apenas_numeros`, `para_decimal` e `formatar_data(...)`), `EXPRESSAO` (JSONata com `$valor` e `$raiz`) e `condicaoObrigatoriedade` opcional (inversão automática restrita a `DIRETA` e `DOMINIO` sem condição).
 - **Recursos FHIR R4:** 8 recursos oficiais (`ServiceRequest`, `DiagnosticReport`, `Observation`, `Patient`, etc.).
 

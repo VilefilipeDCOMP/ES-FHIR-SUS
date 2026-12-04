@@ -11,6 +11,48 @@ Plataforma de interoperabilidade clínica em **HL7 FHIR R4** composta por dois m
 - **Node.js:** 24 LTS (compatível com `>=20.19.0 <25.0.0`; Node 25+ falha no Vitest sem `--localstorage-file`)
 - **Maven:** 3.10+ (ou wrapper `fhirsus/mvnw`)
 
+## Autenticação e autorização (migração V3)
+
+A migração Flyway `V3__usuarios.sql` cria a tabela `usuario` e habilita login por **HTTP Basic** com dois papéis: `ADMINISTRADOR` e `EDITOR`.
+
+| Papel | Acesso |
+| :--- | :--- |
+| `ADMINISTRADOR` | `/api/config/**`, `/api/auth/me`, `/api/auditoria` e `/api/usuarios/**` |
+| `EDITOR` | `/api/config/**` e `/api/auth/me` (sem auditoria) |
+
+### Rotas protegidas x públicas
+
+| Rota | Proteção |
+| :--- | :--- |
+| `POST /api/config`, `POST /api/config/validar`, `POST /api/config/testar` | Basic + CSRF (`ADMINISTRADOR` ou `EDITOR`) |
+| `GET /api/config/ativa`, `GET /api/config/versoes` | Basic (`ADMINISTRADOR` ou `EDITOR`) |
+| `GET /api/auditoria` | Basic (somente `ADMINISTRADOR`) |
+| `GET/POST /api/usuarios`, `PATCH /api/usuarios/{id}/desativar` | Basic (somente `ADMINISTRADOR`); escrita exige CSRF |
+| `GET /api/auth/me` | Basic (devolve identidade, papel e token CSRF) |
+| `/api/v1/**`, `/mock/**`, `/actuator/health`, `/openapi.yaml` | Públicas |
+
+A autenticação é **stateless**: não há `JSESSIONID`, e cada requisição protegida envia `Authorization: Basic ...`.
+
+### Usuários de demonstração
+
+As contas `administrador` e `editor` só são criadas na inicialização quando **as duas** variáveis abaixo estão definidas e a tabela `usuario` está vazia:
+
+| Variável | Conta criada |
+| :--- | :--- |
+| `FHIRSUS_DEMO_ADMIN_PASSWORD` | `administrador` (papel `ADMINISTRADOR`) |
+| `FHIRSUS_DEMO_EDITOR_PASSWORD` | `editor` (papel `EDITOR`) |
+
+> As contas demo são apenas para desenvolvimento. Em ambiente real, cadastre os usuários diretamente na tabela `usuario` com hash BCrypt e não defina essas variáveis.
+
+### CSRF nas rotas de escrita
+
+O Gateway usa cookie `XSRF-TOKEN` (SameSite=Strict) + header `X-XSRF-TOKEN`. O fluxo é:
+
+1. `GET /api/auth/me` com Basic — o corpo traz `usuario` e `papel`; a resposta traz o header `X-XSRF-TOKEN` e o cookie `XSRF-TOKEN`.
+2. Repetir esse mesmo valor no header `X-XSRF-TOKEN` em todo `POST`, junto com o cookie e o Basic.
+
+Respostas de erro seguem `OperationOutcome` (`application/fhir+json`): sem credencial, `401` com `issue[0].code = "login"` e `WWW-Authenticate: Basic realm="FHIR SUS+"` (o desafio é omitido quando a requisição envia `X-Requested-With: XMLHttpRequest`, para não abrir o popup nativo do navegador); sem CSRF válido, `403` com `issue[0].code = "forbidden"`.
+
 ## Execução e verificação local
 
 ### Backend (`fhirsus/`)
@@ -37,9 +79,11 @@ O comando `npm run check` executa em sequência sem watch mode: `typecheck`, `li
 
 ## Execução local ponta a ponta
 
+> Os comandos abaixo assumem a **raiz do repositório** como diretório atual, exceto quando indicarem `cd`.
+
 ### 1. Banco de dados PostgreSQL
 
-Crie o banco `fhirsus` e o usuário correspondente antes de subir o Gateway (as tabelas `config_versao` e `auditoria_mapeamento` são criadas automaticamente pelo Flyway na inicialização):
+Crie o banco `fhirsus` e o usuário correspondente antes de subir o Gateway (as tabelas `config_versao`, `auditoria_mapeamento` e `usuario` são criadas automaticamente pelo Flyway na inicialização, nas migrações V1, V2 e V3):
 
 ```sql
 CREATE USER fhirsus WITH PASSWORD 'fhirsus';
@@ -58,6 +102,8 @@ cd fhirsus
 export DB_URL="jdbc:postgresql://localhost:5432/fhirsus"
 export DB_USER="fhirsus"
 export DB_PASSWORD="fhirsus"
+export FHIRSUS_DEMO_ADMIN_PASSWORD="admin-demo"
+export FHIRSUS_DEMO_EDITOR_PASSWORD="editor-demo"
 ./mvnw spring-boot:run
 ```
 
@@ -67,12 +113,16 @@ cd fhirsus
 $env:DB_URL="jdbc:postgresql://localhost:5432/fhirsus"
 $env:DB_USER="fhirsus"
 $env:DB_PASSWORD="fhirsus"
+$env:FHIRSUS_DEMO_ADMIN_PASSWORD="admin-demo"
+$env:FHIRSUS_DEMO_EDITOR_PASSWORD="editor-demo"
 .\mvnw.cmd spring-boot:run
 ```
 
+> As variáveis `FHIRSUS_DEMO_*` são opcionais: sem elas, nenhuma conta demo é criada. Elas só têm efeito quando a tabela `usuario` está vazia — em bancos já populados, use as credenciais existentes.
+>
 > **Variáveis opcionais do cliente de laboratório:** `lab.client.base-url` (padrão `http://localhost:8080/mock/lab`) e `lab.client.timeout-ms` (padrão `5000`, máximo permitido `30000`).
 
-### 3. Carga da configuração de mapeamento ativa (antes da 1ª requisição)
+### 3. Carga da configuração de mapeamento ativa (com autenticação e CSRF)
 
 Na raiz do repositório, autentique-se em `/api/auth/me` para obter o cookie e o token CSRF, depois ative `fhirsus/src/main/resources/mapeamento-mvp-sintetico.json`. Use a credencial da conta `administrador` para incluir a consulta de auditoria.
 
@@ -114,6 +164,8 @@ Invoke-RestMethod @auth -Uri "$api/api/config/ativa"
 Invoke-RestMethod @auth -Uri "$api/api/auditoria"
 ```
 
+> Com autenticação válida e nenhuma configuração carregada, `GET /api/config/ativa` responde `404` com `{"erro":"SEM_CONFIG_ATIVA", ...}` — é o estado esperado de banco novo. `GET /api/auditoria` exige o papel `ADMINISTRADOR` (o `editor` recebe `403`).
+
 ### 4. Subida do Frontend (`http://localhost:5173`)
 
 O arquivo `frontend/.env` já define `VITE_USE_MOCK_API=false`, e `frontend/vite.config.ts` redireciona `/api` para `http://localhost:8080`:
@@ -129,7 +181,10 @@ npm run dev
 
 1. **Saúde da aplicação:** `GET http://localhost:8080/api/v1/health` e `GET http://localhost:8080/actuator/health` devem retornar `UP`.
 2. **Gestão de mapeamento na UI (`http://localhost:5173`):** verificar carregamento da versão ativa (`GET /api/config/ativa`), validar alterações (`POST /api/config/validar`), importar/ativar nova versão (`POST /api/config`) e conferir a prévia local no botão **Testar**.
+   Entre como `administrador` para consultar o painel de auditoria; `editor` pode editar e salvar configurações, mas não acessar a auditoria.
 3. **Fluxo clínico síncrono.** Da raiz do repositório, envie o `ServiceRequest` sintético do MVP a `POST /api/v1/clinical/requests`. O pedido usa o código LOINC `2345-7`, traduzido para `LAB-042` na chamada ao laboratório. A resposta esperada é `200 OK` com um `Bundle` `collection` contendo `DiagnosticReport` e `Observation` com o código LOINC `2345-7`.
+4. **Troca de versão / V3 / auditoria:** salvar três configurações válidas e conferir `/api/config/versoes`, `/api/config/ativa` e `/api/auditoria` (passo 6).
+5. **Erros e recuperação:** reproduzir 400/422/502/504 e confirmar que o pedido válido seguinte retorna `200` (passo 7).
 
 **Linux / macOS (bash):**
 ```bash
@@ -144,6 +199,140 @@ $exemplos = Get-Content '.\fhirsus\src\main\resources\exemplos-mapeamento-mvp.js
 Invoke-RestMethod -Method Post -Uri 'http://localhost:8080/api/v1/clinical/requests' `
     -ContentType 'application/fhir+json' -Body ($exemplos.ServiceRequest.fhir | ConvertTo-Json -Depth 10)
 ```
+
+### 6. Flyway V3, troca de versão e auditoria
+
+As migrações são aplicadas pelo Flyway na subida do Gateway:
+
+| Migração | Efeito |
+| :--- | :--- |
+| `V1__config_e_auditoria.sql` | Cria `config_versao` e `auditoria_mapeamento`. |
+| `V2__trava_ativacao_config.sql` | Cria a trava de ativação atômica (`config_ativacao`). |
+| `V3__usuarios.sql` | Cria `usuario` (login, senha hash BCrypt, papel, ativo). |
+
+Para conferir no PostgreSQL (`psql -U fhirsus -d fhirsus`):
+
+```sql
+SELECT installed_rank, version, description, success
+FROM flyway_schema_history
+ORDER BY installed_rank;
+```
+
+#### Troca de versão (3 configurações)
+
+Cada `POST /api/config` (com autenticação + CSRF) salva uma **nova versão**, marca-a como ativa e desativa a anterior. Em banco novo, o passo 3 cria a v1. Gere dois arquivos com valores diferentes para `origem` e salve-os como v2 e v3. **Não existe endpoint de rollback**: para voltar, salve novamente o conteúdo da versão desejada — isso cria uma nova versão e preserva a trilha de auditoria.
+
+**Linux / macOS (bash):**
+```bash
+read -rs -p 'Senha local do administrador: ' senha; printf '\n'
+api='http://localhost:8080'
+cookies=$(mktemp)
+csrf=$(curl -fsS -u "administrador:$senha" -c "$cookies" -D - -o /dev/null "$api/api/auth/me" \
+  | awk 'tolower($1) == "x-xsrf-token:" { gsub(/\r/, "", $2); print $2 }')
+base='./fhirsus/src/main/resources/mapeamento-mvp-sintetico.json'
+sed 's/"CLINICA_DEMO"/"CLINICA_DEMO_V2"/' "$base" > /tmp/api03-v2.json
+sed 's/"CLINICA_DEMO"/"CLINICA_DEMO_V3"/' "$base" > /tmp/api03-v3.json
+for arquivo in /tmp/api03-v2.json /tmp/api03-v3.json; do
+  curl -fsS -u "administrador:$senha" -b "$cookies" -H "X-XSRF-TOKEN: $csrf" \
+    -H 'Content-Type: application/json' --data-binary "@$arquivo" "$api/api/config"
+done
+curl -fsS -u "administrador:$senha" "$api/api/config/versoes"
+curl -fsS -u "administrador:$senha" "$api/api/config/ativa"
+curl -fsS -u "administrador:$senha" "$api/api/auditoria"
+rm -f "$cookies" /tmp/api03-v2.json /tmp/api03-v3.json
+unset senha csrf
+```
+
+**Windows (PowerShell 7):** repita o passo 3 para obter `$auth`, `$csrf` e `$sessao` e então:
+
+```powershell
+$base = Get-Content '.\fhirsus\src\main\resources\mapeamento-mvp-sintetico.json' -Raw
+foreach ($n in 2, 3) {
+    $arquivo = Join-Path $env:TEMP "api03-v$n.json"
+    $base.Replace('"CLINICA_DEMO"', '"CLINICA_DEMO_V' + $n + '"') | Set-Content -Path $arquivo -Encoding utf8
+    Invoke-RestMethod @auth -WebSession $sessao -Headers $csrf -Method Post `
+        -Uri "$api/api/config" -ContentType 'application/json' -InFile $arquivo
+    Remove-Item -LiteralPath $arquivo
+}
+Invoke-RestMethod @auth -Uri "$api/api/config/versoes"
+Invoke-RestMethod @auth -Uri "$api/api/config/ativa"
+Invoke-RestMethod @auth -Uri "$api/api/auditoria"
+```
+
+Resultado esperado: `/api/config/ativa` aponta para a última versão; `/api/config/versoes` lista as versões em ordem decrescente; `/api/auditoria` registra cada ativação com `versaoAtual`, `versaoAnterior` e `responsavel`.
+
+### 7. Cenários de erro e recuperação (API-03)
+
+Todos os cenários abaixo devem terminar com uma requisição clínica **válida** retornando `200`, provando recuperação do Gateway.
+
+**Linux / macOS (bash):**
+```bash
+BASE="http://localhost:8080"
+node -p "JSON.stringify(require('./fhirsus/src/main/resources/exemplos-mapeamento-mvp.json').ServiceRequest.fhir)" > /tmp/api03-ok.json
+OK=/tmp/api03-ok.json
+
+# 400 - payload vazio
+curl -s -o /tmp/r400.json -w "400 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" -d '{}'
+
+# 422 - código de exame sem equivalência no mapa
+sed 's/2345-7/9999-9/' "$OK" > /tmp/api03-422.json
+curl -s -o /tmp/r422.json -w "422 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" --data-binary "@/tmp/api03-422.json"
+
+# 422 - ServiceRequest sem código
+node -e "const p=require('./fhirsus/src/main/resources/exemplos-mapeamento-mvp.json').ServiceRequest.fhir; delete p.code; console.log(JSON.stringify(p))" > /tmp/api03-sem-codigo.json
+curl -s -o /tmp/r422-sem-codigo.json -w "422 sem codigo -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" --data-binary '@/tmp/api03-sem-codigo.json'
+
+# 502 - falha simulada do laboratório (header só tem efeito com lab.mock.simulacao-habilitada=true)
+curl -s -o /tmp/r502.json -w "502 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" -H "X-Simular-Falha-Lab: true" \
+  --data-binary "@$OK"
+
+# 504 - timeout simulado: delay maior que lab.client.timeout-ms (padrão 5000 ms)
+curl -s -o /tmp/r504.json -w "504 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" -H "X-Simular-Delay-Lab-Ms: 7000" \
+  --data-binary "@$OK"
+
+# recuperação
+curl -s -o /tmp/r200.json -w "recuperacao -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" --data-binary "@$OK"
+rm -f /tmp/api03-ok.json /tmp/api03-422.json /tmp/api03-sem-codigo.json
+```
+
+**Windows (PowerShell):**
+```powershell
+$base = "http://localhost:8080"
+$exemplos = Get-Content '.\fhirsus\src\main\resources\exemplos-mapeamento-mvp.json' -Raw | ConvertFrom-Json
+$ok = $exemplos.ServiceRequest.fhir | ConvertTo-Json -Depth 20
+
+# 400 - payload vazio
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body "{}" -UseBasicParsing } catch { "400 -> $([int]$_.Exception.Response.StatusCode)" }
+
+# 422 - codigo de exame sem equivalencia no mapa
+$pedido422 = $ok.Replace('2345-7', '9999-9')
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body $pedido422 -UseBasicParsing } catch { "422 -> $([int]$_.Exception.Response.StatusCode)" }
+
+# 422 - ServiceRequest sem código
+$semCodigo = $ok | ConvertFrom-Json
+$semCodigo.PSObject.Properties.Remove('code')
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body ($semCodigo | ConvertTo-Json -Depth 20) } catch { "422 sem codigo -> $([int]$_.Exception.Response.StatusCode)" }
+
+# 502 - falha simulada do laboratório
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Headers @{ "X-Simular-Falha-Lab" = "true" } -Body $ok } catch { "502 -> $([int]$_.Exception.Response.StatusCode)" }
+
+# 504 - timeout simulado (7000 ms > lab.client.timeout-ms padrão 5000 ms)
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Headers @{ "X-Simular-Delay-Lab-Ms" = "7000" } -Body $ok } catch { "504 -> $([int]$_.Exception.Response.StatusCode)" }
+
+# recuperação
+$r = Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body $ok
+"recuperacao -> $($r.StatusCode)"
+```
+
+Esperado: 400, 422, 502 e 504 retornam `OperationOutcome`; a requisição final retorna `200` com Bundle `collection`. Os headers `X-Simular-*` só funcionam com `lab.mock.simulacao-habilitada=true` (padrão do demo); em produção, defina `false`.
+
+O [roteiro de validação em ambiente limpo](docs/validacao/API-03-ROTEIRO.md) reúne pré-requisitos, preparação do banco, verificações e critérios de aceite. Registre as saídas reais e o SHA somente após executar o roteiro no candidato escolhido.
 
 ## Integração contínua e fluxo de branches
 
