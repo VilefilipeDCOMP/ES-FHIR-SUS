@@ -177,6 +177,8 @@ npm run dev
 2. **Gestão de mapeamento na UI (`http://localhost:5173`):** verificar carregamento da versão ativa (`GET /api/config/ativa`), validar alterações (`POST /api/config/validar`), importar/ativar nova versão (`POST /api/config`) e conferir a prévia local no botão **Testar**.
    > **Estado atual:** a UI da `dev` ainda não envia credenciais nem o token CSRF; até a integração do FE-03 (`feature/frontend-auth-auditoria`), as chamadas da interface a `/api/config/**` recebem `401`. Use os comandos do passo 3 para validar essas rotas enquanto o login não estiver disponível.
 3. **Fluxo clínico síncrono (`POST http://localhost:8080/api/v1/clinical/requests`):** enviar o payload de exemplo `fhirsus/src/test/resources/fixtures/solicitacao-bundle-entrada.json` com `Content-Type: application/fhir+json` e confirmar retorno `200 OK` com `Bundle` `collection` (`DiagnosticReport` + `Observation`).
+4. **Troca de versão / V3 / auditoria:** salvar 3 configurações válidas, conferir `/api/config/versoes`, `/api/config/ativa` e `/api/auditoria` (detalhes no passo 6).
+5. **Erros e recuperação:** reproduzir 400/422/502/504 e confirmar que o pedido válido seguinte retorna `200` (detalhes no passo 7).
 
 **Linux / macOS (bash):**
 ```bash
@@ -189,6 +191,129 @@ curl -fsS -X POST "http://localhost:8080/api/v1/clinical/requests" \
 ```powershell
 Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/clinical/requests" -ContentType "application/fhir+json" -InFile ".\fhirsus\src\test\resources\fixtures\solicitacao-bundle-entrada.json"
 ```
+
+### 6. Flyway V3, troca de versão e auditoria
+
+As migrações são aplicadas pelo Flyway na subida do Gateway:
+
+| Migração | Efeito |
+| :--- | :--- |
+| `V1__config_e_auditoria.sql` | Cria `config_versao` e `auditoria_mapeamento`. |
+| `V2__trava_ativacao_config.sql` | Cria a trava de ativação atômica (`config_ativacao`). |
+| `V3__usuarios.sql` | Cria `usuario` (login, senha hash BCrypt, papel, ativo). |
+
+Para conferir no PostgreSQL:
+
+```sql
+SELECT installed_rank, version, description, success
+FROM flyway_schema_history
+ORDER BY installed_rank;
+```
+
+#### Troca de versão (3 configurações)
+
+Cada `POST /api/config` (com autenticação + CSRF) salva uma **nova versão**, marca-a como ativa e desativa a anterior. **Não existe endpoint de rollback**: para "voltar", salve novamente o conteúdo da versão desejada — isso cria uma nova versão, preservando a trilha de auditoria.
+
+**Linux / macOS (bash):**
+```bash
+PAR="administrador:${FHIRSUS_DEMO_ADMIN_PASSWORD:-admin-demo}"
+TOKEN=$(curl -sS -u "$PAR" -c cookies.txt -D - -o /dev/null "http://localhost:8080/api/auth/me" \
+  | tr -d '\r' | awk 'tolower($1)=="x-xsrf-token:"{print $2}')
+
+# v1: configuração sintética P3 (base)
+curl -sS -u "$PAR" -b cookies.txt -H "X-XSRF-TOKEN: $TOKEN" -H "Content-Type: application/json" \
+  --data-binary "@./fhirsus/src/main/resources/mapeamento-p3-sintetico.json" \
+  "http://localhost:8080/api/config"
+
+# v2: ajuste válido (adiciona/override simples). Aqui usamos a mesma config para demonstrar versionamento;
+# em validação real, substitua por um JSON alterado (ex.: mudar codigo de exame ou constante).
+curl -sS -u "$PAR" -b cookies.txt -H "X-XSRF-TOKEN: $TOKEN" -H "Content-Type: application/json" \
+  --data-binary "@./fhirsus/src/main/resources/mapeamento-p3-sintetico.json" \
+  "http://localhost:8080/api/config"
+
+# v3: outra ativação
+curl -sS -u "$PAR" -b cookies.txt -H "X-XSRF-TOKEN: $TOKEN" -H "Content-Type: application/json" \
+  --data-binary "@./fhirsus/src/main/resources/mapeamento-p3-sintetico.json" \
+  "http://localhost:8080/api/config"
+
+# confere versão ativa, histórico e auditoria (auditoria só ADMIN)
+curl -sS -u "$PAR" "http://localhost:8080/api/config/ativa"
+curl -sS -u "$PAR" "http://localhost:8080/api/config/versoes"
+curl -sS -u "$PAR" "http://localhost:8080/api/auditoria"
+```
+
+**Windows (PowerShell):** repita o passo 3 para obter `$cabecalhos`/`$sessao` com `X-XSRF-TOKEN` e então:
+
+```powershell
+1..3 | ForEach-Object {
+  Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/config" -Headers $cabecalhos `
+    -ContentType "application/json" -InFile ".\fhirsus\src\main\resources\mapeamento-p3-sintetico.json" `
+    -WebSession $sessao
+}
+Invoke-RestMethod -Uri "http://localhost:8080/api/config/ativa" -Headers $cabecalhos
+Invoke-RestMethod -Uri "http://localhost:8080/api/config/versoes" -Headers $cabecalhos
+Invoke-RestMethod -Uri "http://localhost:8080/api/auditoria" -Headers $cabecalhos
+```
+
+Resultado esperado: `/api/config/ativa` aponta para a última versão; `/api/config/versoes` lista as versões em ordem decrescente; `/api/auditoria` registra cada ativação com `versaoAtual`, `versaoAnterior` e `responsavel`.
+
+### 7. Cenários de erro e recuperação (API-03)
+
+Todos os cenários abaixo devem terminar com uma requisição clínica **válida** retornando `200`, provando recuperação do Gateway.
+
+**Linux / macOS (bash):**
+```bash
+BASE="http://localhost:8080"
+OK="./fhirsus/src/test/resources/fixtures/solicitacao-bundle-entrada.json"
+
+# 400 - payload vazio
+curl -s -o /tmp/r400.json -w "400 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" -d '{}'
+
+# 422 - código de exame sem equivalência no mapa (COdigo_SEM_EQUIVALENCIA)
+sed 's/EXAME-001/EXAME-NAO-MAPEADO/' "$OK" > /tmp/api03-422.json
+curl -s -o /tmp/r422.json -w "422 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" --data-binary "@/tmp/api03-422.json"
+
+# 502 - falha simulada do laboratório (header só tem efeito com lab.mock.simulacao-habilitada=true)
+curl -s -o /tmp/r502.json -w "502 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" -H "X-Simular-Falha-Lab: true" \
+  --data-binary "@$OK"
+
+# 504 - timeout simulado: delay maior que lab.client.timeout-ms (padrão 5000 ms)
+curl -s -o /tmp/r504.json -w "504 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" -H "X-Simular-Delay-Lab-Ms: 7000" \
+  --data-binary "@$OK"
+
+# recuperação
+curl -s -o /tmp/r200.json -w "recuperacao -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: application/fhir+json" --data-binary "@$OK"
+```
+
+**Windows (PowerShell):**
+```powershell
+$base = "http://localhost:8080"
+$ok = ".\fhirsus\src\test\resources\fixtures\solicitacao-bundle-entrada.json"
+
+# 400 - payload vazio
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body "{}" -UseBasicParsing } catch { "400 -> $([int]$_.Exception.Response.StatusCode)" }
+
+# 422 - codigo de exame sem equivalencia no mapa
+$pedido422 = (Get-Content $ok -Raw).Replace('EXAME-001', 'EXAME-NAO-MAPEADO')
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body $pedido422 -UseBasicParsing } catch { "422 -> $([int]$_.Exception.Response.StatusCode)" }
+
+# 502 - falha simulada do laboratório
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Headers @{ "X-Simular-Falha-Lab" = "true" } -InFile $ok -UseBasicParsing } catch { "502 -> $([int]$_.Exception.Response.StatusCode)" }
+
+# 504 - timeout simulado (7000 ms > lab.client.timeout-ms padrão 5000 ms)
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Headers @{ "X-Simular-Delay-Lab-Ms" = "7000" } -InFile $ok -UseBasicParsing } catch { "504 -> $([int]$_.Exception.Response.StatusCode)" }
+
+# recuperação
+$r = Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -InFile $ok -UseBasicParsing
+"recuperacao -> $($r.StatusCode)"
+```
+
+Esperado: 400, 422, 502 e 504 retornam `OperationOutcome`; a requisição final retorna `200` com Bundle `collection`. Os headers `X-Simular-*` só funcionam com `lab.mock.simulacao-habilitada=true` (padrão do demo); em produção, defina `false`.
 
 ## Integração contínua e fluxo de branches
 
