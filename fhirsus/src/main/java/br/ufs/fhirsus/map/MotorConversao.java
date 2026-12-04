@@ -214,7 +214,7 @@ public final class MotorConversao {
         if (nome == null || nome.isBlank()) {
             throw parametroInvalido(regra, "DOMINIO exige o nome da tabela em parametroConversao.");
         }
-        DominioValores dominio = dominios.get(nome);
+        DominioValores dominio = dominios.get(nome.strip());
         if (dominio == null) {
             throw new FalhaConversao(DOMINIO_INEXISTENTE, regra.getCaminhoDestino(),
                     "A tabela referenciada pela regra não foi configurada.");
