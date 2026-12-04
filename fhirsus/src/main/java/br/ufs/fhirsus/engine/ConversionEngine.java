@@ -12,7 +12,6 @@ public interface ConversionEngine {
 
     MapeamentoConfig obterConfiguracaoAtiva();
 
-    ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido);
-
+    /** Usa a configuração que o chamador obteve para a requisição. */
     ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido, MapeamentoConfig configuracao);
 }
