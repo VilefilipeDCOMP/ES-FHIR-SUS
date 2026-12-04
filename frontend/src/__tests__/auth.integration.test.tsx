@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import backendConfigPadraoRaw from '../../../fhirsus/src/main/resources/mapeamento-mvp-sintetico.json?raw';
 import App from '../App';
@@ -602,5 +602,105 @@ describe('Gestão Administrativa de Contas e RBAC (Issue #113 / SEC-02)', () => 
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Credenciais ausentes ou inválidas');
     expect(obterCabecalhoAuth()).toBeNull();
+  });
+
+  it('ignora listagem GET /api/usuarios atrasada que resolve após criação ou desativação de conta', async () => {
+    definirCredencialBasic(codificarBasicAuth('administrador', 'senha-admin'));
+    definirTokenCsrf('csrf-admin-race');
+
+    let resolverListagemInicial!: (res: Response) => void;
+    let resolverListagemAtualizar!: (res: Response) => void;
+
+    const listagemInicialPendente = new Promise<Response>((resolve) => {
+      resolverListagemInicial = resolve;
+    });
+    const listagemAtualizarPendente = new Promise<Response>((resolve) => {
+      resolverListagemAtualizar = resolve;
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // 1. GET inicial lento ao montar UsersPanel
+      .mockReturnValueOnce(listagemInicialPendente)
+      // 2. POST cadastro conclui antes do GET inicial
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ id: 3, login: 'novo-atrasado', papel: 'EDITOR', ativo: true }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      // 3. GET ao clicar Atualizar (ficará pendente durante desativação)
+      .mockReturnValueOnce(listagemAtualizarPendente)
+      // 4. PATCH desativar conclui antes do GET de Atualizar
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ id: 3, login: 'novo-atrasado', papel: 'EDITOR', ativo: false }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+    render(
+      <UsersPanel
+        gateway={criarAuthHttpParaTeste()}
+        identidade={{ usuario: 'administrador', papel: 'ADMINISTRADOR' }}
+      />
+    );
+
+    expect(screen.getByText('Carregando contas cadastradas...')).toBeInTheDocument();
+
+    // Enquanto o GET inicial ainda está pendente, cadastra uma nova conta
+    fireEvent.change(screen.getByLabelText('Login'), { target: { value: 'novo-atrasado' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-segura-123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar conta' }));
+
+    const statusCriacao = await screen.findByRole('status');
+    expect(statusCriacao).toHaveTextContent('Conta "novo-atrasado" (EDITOR) cadastrada com sucesso.');
+
+    // Agora o GET inicial atrasado resolve com a lista antiga (sem 'novo-atrasado')
+    await act(async () => {
+      resolverListagemInicial(
+        new Response(
+          JSON.stringify([
+            { id: 1, login: 'administrador', papel: 'ADMINISTRADOR', ativo: true },
+            { id: 2, login: 'editor', papel: 'EDITOR', ativo: true },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      await Promise.resolve();
+    });
+
+    const tabelaPosCriacao = screen.getByRole('table');
+    expect(within(tabelaPosCriacao).getByText('novo-atrasado')).toBeInTheDocument();
+    expect(within(tabelaPosCriacao).queryByText('editor')).not.toBeInTheDocument();
+
+    // Dispara Atualizar (GET pendente) e, antes de resolver, desativa 'novo-atrasado'
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Desativar conta novo-atrasado' }));
+
+    const statusDesativacao = await screen.findByRole('status');
+    expect(statusDesativacao).toHaveTextContent('Conta "novo-atrasado" desativada com sucesso.');
+
+    // GET de Atualizar atrasado resolve trazendo 'novo-atrasado' ainda ativo
+    await act(async () => {
+      resolverListagemAtualizar(
+        new Response(
+          JSON.stringify([
+            { id: 1, login: 'administrador', papel: 'ADMINISTRADOR', ativo: true },
+            { id: 3, login: 'novo-atrasado', papel: 'EDITOR', ativo: true },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      await Promise.resolve();
+    });
+
+    const linha = within(screen.getByRole('table')).getByText('novo-atrasado').closest('tr');
+    expect(linha).not.toBeNull();
+    expect(within(linha!).getByText('Inativa')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Desativar conta novo-atrasado' })
+    ).not.toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 });

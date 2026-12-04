@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AcessoNegadoError,
   GestaoUsuariosApiError,
@@ -72,6 +72,7 @@ export function UsersPanel({ gateway, identidade }: Props) {
   const [desativandoId, setDesativandoId] = useState<number | null>(null);
   const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
+  const versaoListaRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -81,13 +82,16 @@ export function UsersPanel({ gateway, identidade }: Props) {
 
   const carregar = useCallback(async () => {
     if (!gateway.modoAutenticacaoAtivo || !ehAdministrador) return;
+    const geracao = ++versaoListaRef.current;
     setCarregandoLista(true);
     setAcessoNegado(null);
     setErroLista(null);
     try {
       const lista = await gateway.listarUsuarios();
+      if (geracao !== versaoListaRef.current) return;
       setUsuarios(ordenarPorLogin(lista));
     } catch (err: unknown) {
+      if (geracao !== versaoListaRef.current) return;
       if (err instanceof AcessoNegadoError) {
         setUsuarios([]);
         setAcessoNegado(err.message);
@@ -99,12 +103,17 @@ export function UsersPanel({ gateway, identidade }: Props) {
         setErroLista('Não foi possível consultar as contas cadastradas no servidor.');
       }
     } finally {
-      setCarregandoLista(false);
+      if (geracao === versaoListaRef.current) {
+        setCarregandoLista(false);
+      }
     }
   }, [gateway, ehAdministrador]);
 
   useEffect(() => {
     void carregar();
+    return () => {
+      versaoListaRef.current += 1;
+    };
   }, [carregar]);
 
   const handleCadastrar = async (e: FormEvent<HTMLFormElement>) => {
@@ -129,6 +138,8 @@ export function UsersPanel({ gateway, identidade }: Props) {
         senha: senhaEnvio,
         papel,
       });
+      versaoListaRef.current += 1;
+      setCarregandoLista(false);
       setLogin('');
       setSenha('');
       setPapel('EDITOR');
@@ -138,6 +149,8 @@ export function UsersPanel({ gateway, identidade }: Props) {
       setMensagemSucesso(`Conta "${criada.login}" (${criada.papel}) cadastrada com sucesso.`);
     } catch (err: unknown) {
       if (err instanceof NaoAutenticadoError) {
+        versaoListaRef.current += 1;
+        setCarregandoLista(false);
         setSenha('');
         setUsuarios([]);
       } else if (err instanceof AcessoNegadoError || err instanceof GestaoUsuariosApiError) {
@@ -156,12 +169,16 @@ export function UsersPanel({ gateway, identidade }: Props) {
     setDesativandoId(conta.id);
     try {
       const atualizada = await gateway.desativarUsuario(conta.id);
+      versaoListaRef.current += 1;
+      setCarregandoLista(false);
       setUsuarios((atual) =>
         atual.map((item) => (item.id === atualizada.id ? atualizada : item))
       );
       setMensagemSucesso(`Conta "${atualizada.login}" desativada com sucesso.`);
     } catch (err: unknown) {
       if (err instanceof NaoAutenticadoError) {
+        versaoListaRef.current += 1;
+        setCarregandoLista(false);
         setSenha('');
         setUsuarios([]);
       } else if (err instanceof AcessoNegadoError || err instanceof GestaoUsuariosApiError) {
