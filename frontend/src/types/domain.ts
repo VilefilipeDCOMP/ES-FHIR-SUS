@@ -1,7 +1,7 @@
 /** tipos de conversão suportados no editor do P3 (CT-03 / MotorConversao) */
 export type TipoConversao = 'DIRETA' | 'DOMINIO' | 'CONSTANTE';
 
-/** Tipos preservados na importação e executados pelo motor Java. */
+/** Tipos preservados na importação e executados pelo motor de conversão. */
 export type TipoConversaoAvancada = 'TRANSFORMACAO' | 'EXPRESSAO';
 
 export type SentidoTipo = 'LEGADO_PARA_FHIR' | 'FHIR_PARA_LEGADO';
