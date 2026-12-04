@@ -15,17 +15,21 @@ public final class TentativaTransmissao {
         AUDITORIA_INICIAL,
         LABORATORIO,
         CONVERSAO_SAIDA,
-        VALIDACAO_SAIDA
+        VALIDACAO_SAIDA,
+        AUDITORIA_FINAL
     }
 
     private final UUID id = UUID.randomUUID();
     private final Instant ocorridoEm = Instant.now();
     private final Consumer<TentativaTransmissao> registrarInicio;
+    private final Consumer<TentativaTransmissao> registrarDesfecho;
     private Etapa etapa = Etapa.VALIDACAO_ENTRADA;
     private Integer versaoConfiguracao;
 
-    public TentativaTransmissao(Consumer<TentativaTransmissao> registrarInicio) {
+    public TentativaTransmissao(Consumer<TentativaTransmissao> registrarInicio,
+                               Consumer<TentativaTransmissao> registrarDesfecho) {
         this.registrarInicio = registrarInicio;
+        this.registrarDesfecho = registrarDesfecho;
     }
 
     public void marcarEtapa(Etapa etapa) {
@@ -40,6 +44,11 @@ public final class TentativaTransmissao {
         marcarEtapa(Etapa.AUDITORIA_INICIAL);
         registrarInicio.accept(this);
         marcarEtapa(Etapa.LABORATORIO);
+    }
+
+    public void concluirSucesso() {
+        marcarEtapa(Etapa.AUDITORIA_FINAL);
+        registrarDesfecho.accept(this);
     }
 
     UUID id() {

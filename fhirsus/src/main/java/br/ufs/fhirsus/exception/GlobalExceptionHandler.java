@@ -83,7 +83,13 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(AuditoriaTransmissaoIndisponivelException.class)
-    public ResponseEntity<OperationOutcomeDto> handleAuditoriaTransmissaoIndisponivel() {
+    public ResponseEntity<OperationOutcomeDto> handleAuditoriaTransmissaoIndisponivel(
+            AuditoriaTransmissaoIndisponivelException falha) {
+        if (falha.momento() == AuditoriaTransmissaoIndisponivelException.Momento.DESFECHO) {
+            var outcome = OperationOutcomeDto.of("error", "exception",
+                    "[AUDITORIA_INDISPONIVEL] Não foi possível gravar o desfecho da transmissão.", null);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(outcome);
+        }
         var outcome = OperationOutcomeDto.of("error", "transient",
                 "[AUDITORIA_INDISPONIVEL] Não foi possível registrar a transmissão antes do envio.", null);
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(outcome);

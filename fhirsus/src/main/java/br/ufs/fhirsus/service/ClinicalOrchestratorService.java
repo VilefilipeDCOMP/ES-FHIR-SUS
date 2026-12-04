@@ -70,7 +70,7 @@ public class ClinicalOrchestratorService {
 
     public ObjectNode processarFluxoCompleto(JsonNode payload, boolean simularFalhaRemota, long delaySimuladoMs) {
         return processarFluxoCompleto(payload, simularFalhaRemota, delaySimuladoMs,
-                new TentativaTransmissao(ignorada -> {}));
+                new TentativaTransmissao(ignorada -> {}, ignorada -> {}));
     }
 
     public ObjectNode processarFluxoCompleto(JsonNode payload, boolean simularFalhaRemota, long delaySimuladoMs,
@@ -140,6 +140,7 @@ public class ClinicalOrchestratorService {
             }
             log.info("[FILTRO 5 - CERTIFICACAO FHIR]: Bundle R4 collection certificado com sucesso pelo HAPI FHIR Validator!");
         }
+        tentativa.concluirSucesso();
         log.info("================================================================================");
         log.info(">>> [PIPELINE CONCLUIDO COM SUCESSO - DEVOLVENDO HTTP 200 A CLINICA]");
         log.info("================================================================================");

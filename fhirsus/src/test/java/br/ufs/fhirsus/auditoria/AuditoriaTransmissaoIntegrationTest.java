@@ -115,7 +115,7 @@ class AuditoriaTransmissaoIntegrationTest {
                     .andReturn().getResponse().getHeader("X-Correlation-Id");
             verifyNoInteractions(laboratorio);
             assertThat(eventos.count()).isZero();
-            assertThat(logs.getOut()).contains("Falha ao iniciar auditoria de transmissão. correlacao=" + id)
+            assertThat(logs.getOut()).contains("momento=INICIO correlacao=" + id)
                     .doesNotContain(MARCADOR_CLINICO);
         } finally {
             jdbc.execute("alter table auditoria_transmissao drop constraint teste_auditoria");
@@ -123,15 +123,17 @@ class AuditoriaTransmissaoIntegrationTest {
     }
 
     @Test
-    void preservaLaudoSeGravacaoFinalFalhar(CapturedOutput logs) throws Exception {
+    void retorna500SemBundleSeGravacaoFinalFalhar(CapturedOutput logs) throws Exception {
         simularLaboratorio();
         bloquearDesfecho();
         try {
-            String id = enviar(pedido()).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.resourceType").value("Bundle"))
+            String id = enviar(pedido()).andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                    .andExpect(jsonPath("$.issue[0].code").value("exception"))
+                    .andExpect(jsonPath("$.entry").doesNotExist())
                     .andReturn().getResponse().getHeader("X-Correlation-Id");
             assertThat(eventos.findById(UUID.fromString(id)).orElseThrow().getStatusHttp()).isNull();
-            assertThat(logs.getOut()).contains("Falha ao concluir auditoria de transmissão. correlacao=" + id)
+            assertThat(logs.getOut()).contains("momento=DESFECHO correlacao=" + id)
                     .doesNotContain(MARCADOR_CLINICO);
         } finally {
             jdbc.execute("alter table auditoria_transmissao drop constraint teste_auditoria");

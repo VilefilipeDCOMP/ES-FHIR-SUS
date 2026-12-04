@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.auditoria;
 
+import br.ufs.fhirsus.auditoria.AuditoriaTransmissaoIndisponivelException.Momento;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -26,18 +27,29 @@ public class AuditoriaTransmissaoWeb implements HandlerInterceptor, WebMvcConfig
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
-        var tentativa = new TentativaTransmissao(this::registrarInicio);
+        var tentativa = new TentativaTransmissao(this::registrarInicio, this::registrarSucesso);
         request.setAttribute(TentativaTransmissao.ATRIBUTO, tentativa);
         response.setHeader("X-Correlation-Id", tentativa.id().toString());
         return true;
     }
 
     private void registrarInicio(TentativaTransmissao tentativa) {
+        salvarObrigatorio(new EventoTransmissao(tentativa), Momento.INICIO);
+    }
+
+    private void registrarSucesso(TentativaTransmissao tentativa) {
+        var evento = new EventoTransmissao(tentativa);
+        evento.concluir(HttpServletResponse.SC_OK, tentativa.etapa());
+        salvarObrigatorio(evento, Momento.DESFECHO);
+    }
+
+    private void salvarObrigatorio(EventoTransmissao evento, Momento momento) {
         try {
-            eventos.save(new EventoTransmissao(tentativa));
+            eventos.save(evento);
         } catch (RuntimeException falha) {
-            log.warn("Falha ao iniciar auditoria de transmissão. correlacao={}", tentativa.id());
-            throw new AuditoriaTransmissaoIndisponivelException();
+            log.warn("Falha na gravação da auditoria de transmissão. momento={} correlacao={}",
+                    momento, evento.getId());
+            throw new AuditoriaTransmissaoIndisponivelException(momento);
         }
     }
 
@@ -45,7 +57,9 @@ public class AuditoriaTransmissaoWeb implements HandlerInterceptor, WebMvcConfig
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response,
                                 Object handler, Exception excecao) {
         var tentativa = (TentativaTransmissao) request.getAttribute(TentativaTransmissao.ATRIBUTO);
-        if (tentativa == null || tentativa.etapa() == TentativaTransmissao.Etapa.AUDITORIA_INICIAL) {
+        if (tentativa == null
+                || tentativa.etapa() == TentativaTransmissao.Etapa.AUDITORIA_INICIAL
+                || tentativa.etapa() == TentativaTransmissao.Etapa.AUDITORIA_FINAL) {
             return;
         }
         var evento = new EventoTransmissao(tentativa);

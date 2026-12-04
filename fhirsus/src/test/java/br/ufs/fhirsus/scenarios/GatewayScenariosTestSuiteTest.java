@@ -55,7 +55,7 @@ class GatewayScenariosTestSuiteTest {
 
         clinicalMockMvc = MockMvcBuilders.standaloneSetup(new ClinicalGatewayController(service))
                 .defaultRequest(post("/").requestAttr(TentativaTransmissao.ATRIBUTO,
-                        new TentativaTransmissao(ignorada -> {})))
+                        new TentativaTransmissao(ignorada -> {}, ignorada -> {})))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
