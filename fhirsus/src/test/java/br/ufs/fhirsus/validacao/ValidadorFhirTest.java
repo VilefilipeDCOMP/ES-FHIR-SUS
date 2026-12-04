@@ -35,8 +35,8 @@ class ValidadorFhirTest {
 
     @BeforeAll
     void carregarExemplosMvp() throws IOException {
-        try (var entrada = getClass().getResourceAsStream("/fixtures/exemplos-mapeamento-mvp.json")) {
-            assertNotNull(entrada, "Fixture /fixtures/exemplos-mapeamento-mvp.json ausente");
+        try (var entrada = getClass().getResourceAsStream("/exemplos-mapeamento-mvp.json")) {
+            assertNotNull(entrada, "Fixture /exemplos-mapeamento-mvp.json ausente");
             exemplosMvp = jsonMapper.readTree(entrada);
         }
     }

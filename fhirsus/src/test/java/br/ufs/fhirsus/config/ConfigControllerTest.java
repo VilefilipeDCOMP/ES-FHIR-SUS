@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
 import br.ufs.fhirsus.config.web.ApiExceptionHandler;
@@ -60,7 +61,7 @@ class ConfigControllerTest {
 
     @Test
     void aceitaMapeamentoMvpSinteticoNaValidacaoESalvamento() throws Exception {
-        var mvp = Fixtures.ler("mapeamento-mvp-sintetico.json");
+        var mvp = ConfiguracaoSinteticaTeste.conteudo();
 
         mvc.perform(post("/api/config/validar").contentType("application/json").content(mvp))
                 .andExpect(status().isOk())
@@ -96,7 +97,7 @@ class ConfigControllerTest {
 
     @Test
     void rejeitaTransformacaoEExpressaoInvalidasCom422PreservandoConfigAtiva() throws Exception {
-        mvc.perform(post("/api/config").contentType("application/json").content(Fixtures.ler("mapeamento-mvp-sintetico.json")))
+        mvc.perform(post("/api/config").contentType("application/json").content(ConfiguracaoSinteticaTeste.conteudo()))
                 .andExpect(status().isCreated());
 
         var jsonInvalido = """

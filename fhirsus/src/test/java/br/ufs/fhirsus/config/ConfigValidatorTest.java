@@ -158,26 +158,34 @@ class ConfigValidatorTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-        "mapeamento-p3-sintetico.json",
-        "mapeamento-demo-sintetico.json",
-        "fixtures/mapeamento-mvp-sintetico.json"
+        "mapeamento-mvp-sintetico.json",
+        "exemplos-mapeamento-mvp.json",
+        "fixtures/mapeamento-demo-sintetico.json",
+        "fixtures/mapeamento-p3-legado.json"
     })
     void mapeamentosSinteticosTemUmaUnicaFonteNoClasspath(String recursoClasspath) {
         var recursos = getClass().getClassLoader().resources(recursoClasspath).toList();
         assertEquals(1, recursos.size(), recursos.toString());
     }
 
-    @Test
-    void naoExisteMapeamentoMvpHomonimoNaRaizDoClasspath() {
-        var recursos = getClass().getClassLoader().resources("mapeamento-mvp-sintetico.json").toList();
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "mapeamento-p3-sintetico.json",
+        "mapeamento-p3-legado.json",
+        "mapeamento-demo-sintetico.json",
+        "fixtures/mapeamento-mvp-sintetico.json",
+        "fixtures/exemplos-mapeamento-mvp.json"
+    })
+    void naoExisteMapeamentoSinteticoNoLocalAntigoOuDuplicado(String caminho) {
+        var recursos = getClass().getClassLoader().resources(caminho).toList();
         assertTrue(recursos.isEmpty(), recursos.toString());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {
-        "/mapeamento-p3-sintetico.json",
-        "/mapeamento-demo-sintetico.json",
-        "/fixtures/mapeamento-mvp-sintetico.json"
+        "/fixtures/mapeamento-p3-legado.json",
+        "/fixtures/mapeamento-demo-sintetico.json",
+        "/mapeamento-mvp-sintetico.json"
     })
     void aceitaMapeamentosSinteticosDoP3DaDemoEDoMvp(String caminho) throws IOException {
         try (var arquivo = getClass().getResourceAsStream(caminho)) {
