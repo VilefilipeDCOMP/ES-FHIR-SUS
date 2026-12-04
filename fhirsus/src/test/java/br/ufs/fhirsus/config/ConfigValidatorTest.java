@@ -85,13 +85,14 @@ class ConfigValidatorTest {
         assertEquals(1, recursos.size(), recursos.toString());
     }
 
-    @Test
-    void aceitaMapeamentoMvpSinteticoCompletoSemErros() throws IOException {
-        assertTrue(validator.validar(parser.parse(Fixtures.ler("mapeamento-mvp-sintetico.json"))).isEmpty());
-        try (var mainFixture = getClass().getResourceAsStream("/mapeamento-mvp-sintetico.json")) {
-            assertNotNull(mainFixture, "Fixture principal /mapeamento-mvp-sintetico.json ausente");
-            var jsonPrincipal = new String(mainFixture.readAllBytes(), StandardCharsets.UTF_8);
-            assertTrue(validator.validar(parser.parse(jsonPrincipal)).isEmpty());
+    @ParameterizedTest
+    @ValueSource(strings = {"/fixtures/mapeamento-mvp-sintetico.json", "/mapeamento-demo-sintetico.json"})
+    void aceitaMapeamentosSinteticosDoMvpEDaDemo(String caminho) throws IOException {
+        try (var arquivo = getClass().getResourceAsStream(caminho)) {
+            assertNotNull(arquivo, "Mapeamento sintético ausente: " + caminho);
+            var json = new String(arquivo.readAllBytes(), StandardCharsets.UTF_8);
+            var erros = validator.validar(parser.parse(json));
+            assertTrue(erros.isEmpty(), erros.toString());
         }
     }
 

@@ -194,31 +194,31 @@ class MapeamentoMvpTest {
     @Test
     void trataValueNullExplicitoEmObservationSemTransformarEmTextoNull() throws IOException {
         // Arrange
-        var configPrincipal = new ConfigParser().parse(lerArquivo("/mapeamento-mvp-sintetico.json"));
+        var configDemo = new ConfigParser().parse(lerArquivo("/mapeamento-demo-sintetico.json"));
         var preliminarComNulo = observacaoFhirComValorNulo("preliminary");
         var finalComNulo = observacaoFhirComValorNulo("final");
         var esperadoPreliminar = observacaoLegadaSemResultado("PARCIAL");
-        var preliminarPrincipal = preliminarComNulo.deepCopy();
-        preliminarPrincipal.withObject("code").withArray("coding").get(0).asObject().put("code", "EXAME-001");
-        var finalPrincipal = finalComNulo.deepCopy();
-        finalPrincipal.withObject("code").withArray("coding").get(0).asObject().put("code", "EXAME-001");
+        var preliminarDemo = preliminarComNulo.deepCopy();
+        preliminarDemo.withObject("code").withArray("coding").get(0).asObject().put("code", "EXAME-001");
+        var finalDemo = finalComNulo.deepCopy();
+        finalDemo.withObject("code").withArray("coding").get(0).asObject().put("code", "EXAME-001");
 
         // Act
         var geradoFixture = motor.converter(preliminarComNulo, "Observation", TO_LEGADO, configuracao);
-        var geradoPrincipal = motor.converter(preliminarPrincipal, "Observation", TO_LEGADO, configPrincipal);
+        var geradoDemo = motor.converter(preliminarDemo, "Observation", TO_LEGADO, configDemo);
         var falhaFixture = assertThrows(FalhaConversao.class,
                 () -> motor.converter(finalComNulo, "Observation", TO_LEGADO, configuracao));
-        var falhaPrincipal = assertThrows(FalhaConversao.class,
-                () -> motor.converter(finalPrincipal, "Observation", TO_LEGADO, configPrincipal));
+        var falhaDemo = assertThrows(FalhaConversao.class,
+                () -> motor.converter(finalDemo, "Observation", TO_LEGADO, configDemo));
 
         // Assert
         relatorio.conversao(preliminarComNulo, esperadoPreliminar, geradoFixture);
         assertEquals(esperadoPreliminar, geradoFixture);
-        assertEquals(esperadoPreliminar, geradoPrincipal);
+        assertEquals(esperadoPreliminar, geradoDemo);
         assertEquals(CAMPO_OBRIGATORIO, falhaFixture.getCodigo());
         assertEquals("resultado", falhaFixture.getCaminho());
-        assertEquals(CAMPO_OBRIGATORIO, falhaPrincipal.getCodigo());
-        assertEquals("resultado", falhaPrincipal.getCaminho());
+        assertEquals(CAMPO_OBRIGATORIO, falhaDemo.getCodigo());
+        assertEquals("resultado", falhaDemo.getCaminho());
     }
 
     @Test
