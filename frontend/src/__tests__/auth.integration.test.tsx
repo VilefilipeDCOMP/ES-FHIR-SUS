@@ -704,3 +704,417 @@ describe('Gestão Administrativa de Contas e RBAC (Issue #113 / SEC-02)', () => 
     expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 });
+
+describe('Auditoria de Transmissões Clínicas (FE-03 / DB-02)', () => {
+  it('permite ADMINISTRADOR alternar para Transmissões clínicas (200 com content[]) e trata 403 para EDITOR', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    // 1. Login como EDITOR + carga da configuração ativa
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-XSRF-TOKEN': 'csrf-editor-db02',
+          },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 1, conteudo: backendConfigPadraoRaw }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    // 2. EDITOR abre Auditoria (/api/auditoria -> 403) e alterna para Transmissões clínicas (/api/auditoria/transmissoes -> 403)
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(403, 'forbidden', 'Acesso negado')
+    );
+    const menuEditor = within(screen.getByRole('navigation', { name: 'Menu principal' }));
+    fireEvent.click(menuEditor.getByRole('button', { name: 'Auditoria' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Acesso negado pelo servidor (HTTP 403)'
+    );
+
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(403, 'forbidden', 'Acesso negado')
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Transmissões clínicas' }));
+
+    const alerta403Transmissoes = await screen.findByRole('alert');
+    expect(alerta403Transmissoes).toHaveTextContent('Acesso negado pelo servidor (HTTP 403)');
+    expect(alerta403Transmissoes).toHaveTextContent('Acesso negado');
+    expect(alerta403Transmissoes).toHaveTextContent('EDITOR');
+
+    const chamadaEditorTransmissoes = fetchSpy.mock.calls.find(
+      ([url]) => url === '/api/auditoria/transmissoes?page=0'
+    );
+    expect(chamadaEditorTransmissoes?.[1]).toMatchObject({
+      headers: {
+        Authorization: codificarBasicAuth('editor', 'senha-editor'),
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+
+    // 3. Logout e login como ADMINISTRADOR
+    fireEvent.click(screen.getByRole('button', { name: 'Sair' }));
+    expect(screen.getByRole('heading', { name: 'Acesso à plataforma' })).toBeInTheDocument();
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ usuario: 'administrador', papel: 'ADMINISTRADOR' }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-XSRF-TOKEN': 'csrf-admin-db02',
+            },
+          }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 3, conteudo: backendConfigPadraoRaw }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'administrador' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-admin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    // 4. ADMINISTRADOR abre Auditoria (/api/auditoria -> 200) e alterna para Transmissões clínicas (/api/auditoria/transmissoes -> 200)
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([
+          {
+            datahora: '2026-12-04T18:00:00',
+            versaoAtual: 3,
+            versaoAnterior: 2,
+            responsavel: 'administrador',
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const menuAdmin = within(screen.getByRole('navigation', { name: 'Menu principal' }));
+    fireEvent.click(menuAdmin.getByRole('button', { name: 'Auditoria' }));
+
+    await screen.findByText('v3');
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          content: [
+            {
+              id: '550e8400-e29b-41d4-a716-446655440001',
+              ocorridoEm: '2026-12-04T19:10:00Z',
+              versaoConfiguracao: 3,
+              statusHttp: 200,
+              etapaFalha: null,
+              codigoFalha: null,
+            },
+            {
+              id: '550e8400-e29b-41d4-a716-446655440002',
+              ocorridoEm: '2026-12-04T19:05:00Z',
+              versaoConfiguracao: null,
+              statusHttp: 504,
+              etapaFalha: 'LABORATORIO',
+              codigoFalha: 'TIMEOUT_LABORATORIO',
+            },
+          ],
+          page: {
+            size: 50,
+            number: 0,
+            totalElements: 2,
+            totalPages: 1,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Transmissões clínicas' }));
+
+    const tabela = await screen.findByRole('table');
+    expect(within(tabela).getByText('2026-12-04T19:10:00Z')).toBeInTheDocument();
+    expect(
+      within(tabela).getByText('550e8400-e29b-41d4-a716-446655440001')
+    ).toBeInTheDocument();
+    expect(within(tabela).getByText('v3')).toBeInTheDocument();
+    expect(within(tabela).getByText('200')).toBeInTheDocument();
+
+    expect(within(tabela).getByText('2026-12-04T19:05:00Z')).toBeInTheDocument();
+    expect(
+      within(tabela).getByText('550e8400-e29b-41d4-a716-446655440002')
+    ).toBeInTheDocument();
+    expect(within(tabela).getByText('504')).toBeInTheDocument();
+    expect(within(tabela).getByText('LABORATORIO')).toBeInTheDocument();
+    expect(within(tabela).getByText('TIMEOUT_LABORATORIO')).toBeInTheDocument();
+    expect(screen.getByText('Página 1 de 1 (2 registros)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Anterior' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Próxima' })).toBeDisabled();
+
+    const chamadasAdminTransmissoes = fetchSpy.mock.calls.filter(
+      ([url]) => url === '/api/auditoria/transmissoes?page=0'
+    );
+    expect(chamadasAdminTransmissoes).toHaveLength(2);
+    expect(chamadasAdminTransmissoes[1]?.[1]).toMatchObject({
+      headers: {
+        Authorization: codificarBasicAuth('administrador', 'senha-admin'),
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+  });
+
+  it('navega entre páginas de /api/auditoria/transmissoes preservando metadados de paginação', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ usuario: 'administrador', papel: 'ADMINISTRADOR' }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-XSRF-TOKEN': 'csrf-admin-pag',
+            },
+          }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 3, conteudo: backendConfigPadraoRaw }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'administrador' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-admin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    const menuAdmin = within(screen.getByRole('navigation', { name: 'Menu principal' }));
+    fireEvent.click(menuAdmin.getByRole('button', { name: 'Auditoria' }));
+
+    await screen.findByText('Nenhum registro de auditoria encontrado no servidor.');
+
+    // Página 0 (totalPages: 2)
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          content: [
+            {
+              id: '550e8400-e29b-41d4-a716-446655440010',
+              ocorridoEm: '2026-12-04T19:30:00Z',
+              versaoConfiguracao: 3,
+              statusHttp: 200,
+              etapaFalha: null,
+              codigoFalha: null,
+            },
+          ],
+          page: {
+            size: 50,
+            number: 0,
+            totalElements: 51,
+            totalPages: 2,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Transmissões clínicas' }));
+
+    expect(
+      await screen.findByText('550e8400-e29b-41d4-a716-446655440010')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Página 1 de 2 (51 registros)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Anterior' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Próxima' })).toBeEnabled();
+
+    // Avança para Página 1 (?page=1)
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          content: [
+            {
+              id: '550e8400-e29b-41d4-a716-446655440011',
+              ocorridoEm: '2026-12-04T18:45:00Z',
+              versaoConfiguracao: 2,
+              statusHttp: 502,
+              etapaFalha: 'LABORATORIO',
+              codigoFalha: 'LABORATORIO_INDISPONIVEL',
+            },
+          ],
+          page: {
+            size: 50,
+            number: 1,
+            totalElements: 51,
+            totalPages: 2,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Próxima' }));
+
+    expect(
+      await screen.findByText('550e8400-e29b-41d4-a716-446655440011')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Página 2 de 2 (51 registros)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Anterior' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Próxima' })).toBeDisabled();
+
+    // Retorna para Página 0 (?page=0)
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          content: [
+            {
+              id: '550e8400-e29b-41d4-a716-446655440010',
+              ocorridoEm: '2026-12-04T19:30:00Z',
+              versaoConfiguracao: 3,
+              statusHttp: 200,
+              etapaFalha: null,
+              codigoFalha: null,
+            },
+          ],
+          page: {
+            size: 50,
+            number: 0,
+            totalElements: 51,
+            totalPages: 2,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Anterior' }));
+
+    expect(
+      await screen.findByText('550e8400-e29b-41d4-a716-446655440010')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Página 1 de 2 (51 registros)')).toBeInTheDocument();
+
+    const urlsTransmissoes = fetchSpy.mock.calls
+      .map(([url]) => url)
+      .filter((url): url is string => typeof url === 'string' && url.includes('/auditoria/transmissoes'));
+    expect(urlsTransmissoes).toEqual([
+      '/api/auditoria/transmissoes?page=0',
+      '/api/auditoria/transmissoes?page=1',
+      '/api/auditoria/transmissoes?page=0',
+    ]);
+  });
+
+  it('valida contrato HTTP de consultarTransmissoes com paginação, 401, 403 e payload inválido', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    definirCredencialBasic(codificarBasicAuth('administrador', 'senha-admin'));
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          content: [
+            {
+              id: '550e8400-e29b-41d4-a716-446655440099',
+              ocorridoEm: '2026-12-04T19:40:00Z',
+              versaoConfiguracao: 4,
+              statusHttp: 200,
+              etapaFalha: null,
+              codigoFalha: null,
+            },
+          ],
+          page: {
+            size: 25,
+            number: 1,
+            totalElements: 30,
+            totalPages: 2,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const pagina = await httpAuthApi.consultarTransmissoes(1);
+    expect(pagina).toEqual({
+      content: [
+        {
+          id: '550e8400-e29b-41d4-a716-446655440099',
+          ocorridoEm: '2026-12-04T19:40:00Z',
+          versaoConfiguracao: 4,
+          statusHttp: 200,
+          etapaFalha: null,
+          codigoFalha: null,
+        },
+      ],
+      page: {
+        size: 25,
+        number: 1,
+        totalElements: 30,
+        totalPages: 2,
+      },
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/auditoria/transmissoes?page=1',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: codificarBasicAuth('administrador', 'senha-admin'),
+          'X-Requested-With': 'XMLHttpRequest',
+        }),
+      })
+    );
+
+    definirCredencialBasic(codificarBasicAuth('editor', 'senha-editor'));
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(403, 'forbidden', 'Acesso negado')
+    );
+    await expect(httpAuthApi.consultarTransmissoes()).rejects.toThrow(AcessoNegadoError);
+
+    fetchSpy.mockResolvedValueOnce(
+      respostaOperationOutcome(401, 'login', 'Credenciais ausentes ou inválidas')
+    );
+    await expect(httpAuthApi.consultarTransmissoes()).rejects.toThrow(NaoAutenticadoError);
+    expect(obterCabecalhoAuth()).toBeNull();
+
+    definirCredencialBasic(codificarBasicAuth('administrador', 'senha-admin'));
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ invalido: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    await expect(httpAuthApi.consultarTransmissoes()).rejects.toThrow(
+      'Resposta de /api/auditoria/transmissoes fora do contrato esperado.'
+    );
+
+    for (const [, init] of fetchSpy.mock.calls) {
+      expect(new Headers(init?.headers).get('X-Requested-With')).toBe('XMLHttpRequest');
+    }
+  });
+});
