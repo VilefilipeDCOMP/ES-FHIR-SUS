@@ -259,38 +259,43 @@ public class ClinicalOrchestratorService {
         return valor.isNumber() ? valor : null;
     }
 
-    private static final java.util.Set<String> VALUE_X_FIELDS = new java.util.HashSet<>(java.util.Arrays.asList(
+    private static final java.util.Set<String> VALUE_X_FIELDS = new java.util.LinkedHashSet<>(java.util.Arrays.asList(
             "valueQuantity", "valueCodeableConcept", "valueString", "valueBoolean",
             "valueInteger", "valueRange", "valueRatio", "valueSampledData",
             "valueTime", "valueDateTime", "valuePeriod"
     ));
 
     private void aplicarResultado(ObjectNode observation, JsonNode resultado) {
-        if (resultado == null) {
-            // Motor produziu valor via regra customizada — preserva tudo que ele gerou
+        // 1. Preserva integralmente qualquer value[x] alternativo (ex.: valueCodeableConcept, valueBoolean)
+        String valorAlternativo = VALUE_X_FIELDS.stream()
+                .filter(f -> !f.equals("valueQuantity"))
+                .filter(observation::has)
+                .findFirst()
+                .orElse(null);
+
+        if (valorAlternativo != null) {
+            VALUE_X_FIELDS.stream()
+                    .filter(f -> !f.equals(valorAlternativo))
+                    .forEach(observation::remove);
             return;
         }
 
-        boolean numerico = resultado.isNumber();
-        boolean motorProduziuValueQuantity = observation.has("valueQuantity") && observation.get("valueQuantity").isObject();
-
-        if (motorProduziuValueQuantity && numerico) {
-            // Motor gerou valueQuantity via regra configurada e o alias tem valor numérico:
-            // complementa o valueQuantity com o valor numérico se ainda não tiver, e remove outros value[x]
+        // 2. Preserva valueQuantity gerado pelo motor quando já possui value numérico (ex.: para_decimal)
+        if (observation.has("valueQuantity") && observation.get("valueQuantity").isObject()) {
             ObjectNode vq = (ObjectNode) observation.get("valueQuantity");
-            if (!vq.has("value")) {
-                vq.set("value", resultado);
+            if (vq.path("value").isNumber()) {
+                VALUE_X_FIELDS.stream().filter(f -> !f.equals("valueQuantity")).forEach(observation::remove);
+                return;
             }
-            // Remove outros value[x] incompatíveis (preserva valueQuantity)
-            VALUE_X_FIELDS.stream().filter(f -> !f.equals("valueQuantity")).forEach(observation::remove);
+        }
+
+        if (resultado == null) {
             return;
         }
 
-        // Remove todos os value[x] que o motor possa ter gerado (incluindo valueQuantity quando o alias é string)
+        // 3. Fallback de alias apenas quando nenhum value[x] válido foi gerado pelo motor
         VALUE_X_FIELDS.forEach(observation::remove);
-
-        // Aplica o alias como única representação
-        if (numerico) {
+        if (resultado.isNumber()) {
             observation.putObject("valueQuantity").set("value", resultado);
         } else {
             observation.set("valueString", resultado);
