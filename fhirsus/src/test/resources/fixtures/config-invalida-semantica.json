@@ -4,8 +4,8 @@
       "toFHIR": [ { "caminhoOrigem": "$.a", "caminhoDestino": "b", "tipoConversao": "DIRETA", "parametroConversao": null, "obrigatorio": true } ] },
     { "recurso": "Observation",
       "toFHIR": [
-        { "caminhoOrigem": "$.x", "caminhoDestino": "valor", "tipoConversao": "DOMINIO", "parametroConversao": "naoExiste" },
-        { "caminhoDestino": "valor", "tipoConversao": "CONSTANTE", "obrigatorio": true }
+        { "caminhoOrigem": "$.x", "caminhoDestino": "valueString", "tipoConversao": "DOMINIO", "parametroConversao": "naoExiste" },
+        { "caminhoDestino": "valueString", "tipoConversao": "CONSTANTE", "obrigatorio": true }
       ] },
     { "recurso": "Specimen" }
   ]

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ConfigValidatorTest {
@@ -71,12 +72,74 @@ class ConfigValidatorTest {
     void origemSemRaizEDestinoConflitanteSaoErros() {
         var json = """
             {"mapeamentos":[{"recurso":"Patient","toFHIR":[
-              {"caminhoOrigem":"paciente.nome","caminhoDestino":"dados.codigo","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":true},
-              {"caminhoOrigem":"$.b","caminhoDestino":"dados[0]","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":true}]}]}
+              {"caminhoOrigem":"paciente.nome","caminhoDestino":"name[0]","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":true},
+              {"caminhoOrigem":"$.b","caminhoDestino":"name[0].text","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":true}]}]}
             """;
         var erros = validator.validar(parser.parse(json));
         assertTrue(erros.stream().anyMatch(e -> e.caminho().endsWith("[0].caminhoOrigem")));
-        assertTrue(erros.stream().anyMatch(e -> e.caminho().endsWith("[1].caminhoDestino")));
+        assertTrue(erros.stream().anyMatch(e -> e.caminho().endsWith("[1].caminhoDestino")
+                && e.mensagem().contains("duplicado ou incompatível")));
+    }
+
+    @Test
+    void rejeitaCaminhoFhirInexistenteNosDoisSentidos() {
+        var config = parser.parse("""
+            {"mapeamentos":[{"recurso":"Observation","toLegado":[
+              {"caminhoOrigem":"$.code.coding[0].codigoInexistente","caminhoDestino":"resultado.codigo","tipoConversao":"DIRETA","obrigatorio":true}
+            ],"toFHIR":[
+              {"caminhoOrigem":"$.resultado.valor","caminhoDestino":"valueQuantity.valorInexistente","tipoConversao":"DIRETA","obrigatorio":true}
+            ]}]}
+            """);
+
+        var erros = validator.validar(config);
+        assertEquals(List.of("mapeamentos[0].toLegado[0].caminhoOrigem", "mapeamentos[0].toFHIR[0].caminhoDestino"),
+                erros.stream().map(e -> e.caminho()).toList());
+        assertTrue(erros.get(0).mensagem().contains("codigoInexistente"));
+        assertTrue(erros.get(1).mensagem().contains("valorInexistente"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "ServiceRequest, identifier",
+        "Patient, name[0].given[0]",
+        "Patient, _birthDate.extension[0].valueString",
+        "Patient, name[0]._given[0].id",
+        "Patient, contained[0].resourceType",
+        "Observation, component[0].valueQuantity.value",
+        "Observation, component[0].referenceRange[0].low.value",
+        "Observation, _valueString.extension[0].url",
+        "Observation, extension[0].valuePositiveInt",
+        "Specimen, collection.collectedPeriod.start",
+        "DiagnosticReport, resourceType"
+    })
+    void aceitaCaminhosDaRepresentacaoJsonR4(String recurso, String caminho) {
+        var erros = validator.validar(configComCaminhoFhir(recurso, caminho));
+        assertTrue(erros.isEmpty(), erros.toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "Observation, valueReference.reference",
+        "Observation, valueString.value",
+        "Observation, code.coding.code",
+        "Observation, code[0].text",
+        "Observation, code.coding[0][0].code",
+        "Observation, resourceType.codigo",
+        "Patient, identifier[0].resourceType",
+        "Patient, _name[0].id",
+        "Specimen, collection.collectedTiming"
+    })
+    void rejeitaCaminhosIncompativeisComARepresentacaoJsonR4(String recurso, String caminho) {
+        var erros = validator.validar(configComCaminhoFhir(recurso, caminho));
+        assertEquals(2, erros.size(), erros.toString());
+        assertEquals("mapeamentos[0].toLegado[0].caminhoOrigem", erros.get(0).caminho());
+        assertEquals("mapeamentos[0].toFHIR[0].caminhoDestino", erros.get(1).caminho());
+    }
+
+    private MapeamentoConfig configComCaminhoFhir(String recurso, String caminho) {
+        var paraLegado = new RegraCampo("$." + caminho, "exame.dado", TipoConversao.DIRETA, null, true);
+        var paraFhir = new RegraCampo("$.exame.dado", caminho, TipoConversao.DIRETA, null, true);
+        return new MapeamentoConfig(List.of(new Mapeamento(recurso, List.of(paraLegado), List.of(paraFhir))), List.of());
     }
 
     @ParameterizedTest
@@ -186,8 +249,8 @@ class ConfigValidatorTest {
               {"caminhoDestino":"a","tipoConversao":"EXPRESSAO","parametroConversao":"$raiz.x","obrigatorio":true},
               {"caminhoOrigem":"$","caminhoDestino":"b","tipoConversao":"EXPRESSAO","parametroConversao":null,"obrigatorio":true},
               {"caminhoOrigem":"$","caminhoDestino":"c","tipoConversao":"EXPRESSAO","parametroConversao":"   ","obrigatorio":true},
-              {"caminhoOrigem":"$.x","caminhoDestino":"d","tipoConversao":"EXPRESSAO","parametroConversao":"(","obrigatorio":true},
-              {"caminhoOrigem":"$.y","caminhoDestino":"e","tipoConversao":"EXPRESSAO","parametroConversao":"$substring(","obrigatorio":false}]}]}
+              {"caminhoOrigem":"$.status","caminhoDestino":"d","tipoConversao":"EXPRESSAO","parametroConversao":"(","obrigatorio":true},
+              {"caminhoOrigem":"$.valueString","caminhoDestino":"e","tipoConversao":"EXPRESSAO","parametroConversao":"$substring(","obrigatorio":false}]}]}
             """;
         var erros = validator.validar(parser.parse(json));
         assertEquals(5, erros.size(), erros.toString());
@@ -204,9 +267,9 @@ class ConfigValidatorTest {
             {"mapeamentos":[{"recurso":"Observation","toFHIR":[
               {"caminhoOrigem":"$.resultado","caminhoDestino":"valueQuantity.value","tipoConversao":"TRANSFORMACAO","parametroConversao":"para_decimal","obrigatorio":true,"condicaoObrigatoriedade":"situacao = 'LIBERADO'"},
               {"caminhoOrigem":"$.unidade","caminhoDestino":"valueQuantity.unit","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":false,"condicaoObrigatoriedade":"situacao = 'LIBERADO'"},
-              {"caminhoOrigem":"$.a","caminhoDestino":"x","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":true,"condicaoObrigatoriedade":"("},
-              {"caminhoOrigem":"$.b","caminhoDestino":"y","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":true,"condicaoObrigatoriedade":"   "},
-              {"caminhoOrigem":"$.c","caminhoDestino":"z","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":false,"condicaoObrigatoriedade":"("}]}]}
+              {"caminhoOrigem":"$.a","caminhoDestino":"status","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":true,"condicaoObrigatoriedade":"("},
+              {"caminhoOrigem":"$.b","caminhoDestino":"interpretation[0].text","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":true,"condicaoObrigatoriedade":"   "},
+              {"caminhoOrigem":"$.c","caminhoDestino":"note[0].text","tipoConversao":"DIRETA","parametroConversao":null,"obrigatorio":false,"condicaoObrigatoriedade":"("}]}]}
             """;
         var erros = validator.validar(parser.parse(json));
         assertEquals(3, erros.size(), erros.toString());
