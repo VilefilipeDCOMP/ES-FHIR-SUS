@@ -273,53 +273,17 @@ class ClinicalGatewayControllerTest {
     }
 
     @Test
-    @DisplayName("Issue 03: Deve responder HTTP 400 com OperationOutcome para header numérico inválido")
-    void deveResponderHttp400ComOperationOutcomeParaHeaderInvalido() throws Exception {
-        mockMvc.perform(post("/api/v1/clinical/requests")
-                .contentType(MediaType.APPLICATION_JSON)
-                .header("X-Simular-Delay-Lab-Ms", "nao-numerico")
-                .content("{}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
-                .andExpect(jsonPath("$.issue[0].severity").value("error"))
-                .andExpect(jsonPath("$.issue[0].code").value("invalid"));
-    }
-
-    @Test
-    @DisplayName("Issue #64: Deve rejeitar X-Simular-Delay-Lab-Ms acima de 30000 ms com HTTP 400 OperationOutcome")
-    void deveRejeitarDelaySimuladoAcimaDoTetoComHttp400() throws Exception {
-        String serviceRequestJson = """
-                {
-                  "resourceType": "ServiceRequest",
-                  "id": "PED-006",
-                  "code": { "coding": [{ "code": "EXAME-001" }] }
-                }
-                """;
-
-        mockMvc.perform(post("/api/v1/clinical/requests")
-                .contentType(MediaType.APPLICATION_JSON)
-                .header("X-Simular-Delay-Lab-Ms", "30001")
-                .content(serviceRequestJson))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
-                .andExpect(jsonPath("$.issue[0].severity").value("error"))
-                .andExpect(jsonPath("$.issue[0].code").value("structure"));
-
-        verifyNoInteractions(labClient);
-    }
-
-    @Test
-    @DisplayName("Issue #64: Deve ignorar headers de simulação quando simulação estiver desabilitada")
-    void deveIgnorarHeadersDeSimulacaoQuandoDesabilitada() throws Exception {
+    @DisplayName("Rota clínica ignora headers de simulação enviados pelo cliente")
+    void deveIgnorarHeadersDeSimulacaoNaRotaClinica() throws Exception {
         ServiceRequestValidator validator = new ServiceRequestValidator();
         var configService = ConfiguracaoSinteticaTeste.servicoComConfiguracaoLegadaAtiva();
         MotorConversaoAdapter engine = new MotorConversaoAdapter(configService);
-        LabLegacyClient clientDesabilitado = mock(LabLegacyClient.class);
-        when(clientDesabilitado.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
+        LabLegacyClient cliente = mock(LabLegacyClient.class);
+        when(cliente.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
                 .thenReturn(criarRespostaLabPadrao());
 
-        ClinicalOrchestratorService service = new ClinicalOrchestratorService(validator, engine, clientDesabilitado);
-        MockMvc mvcSemSimulacao = MockMvcBuilders.standaloneSetup(new ClinicalGatewayController(service, false))
+        ClinicalOrchestratorService service = new ClinicalOrchestratorService(validator, engine, cliente);
+        MockMvc mvcSemSimulacao = MockMvcBuilders.standaloneSetup(new ClinicalGatewayController(service))
                 .defaultRequest(post("/").requestAttr(TentativaTransmissao.ATRIBUTO,
                         new TentativaTransmissao(ignorada -> {}, ignorada -> {})))
                 .setControllerAdvice(new GlobalExceptionHandler())
@@ -341,6 +305,6 @@ class ClinicalGatewayControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.resourceType").value("Bundle"));
 
-        verify(clientDesabilitado).enviarPedidoLegado(any(), eq(false), eq(0L));
+        verify(cliente).enviarPedidoLegado(any(), eq(false), eq(0L));
     }
 }

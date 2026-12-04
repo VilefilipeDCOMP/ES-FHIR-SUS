@@ -7,7 +7,6 @@ import br.ufs.fhirsus.map.FalhaConversao;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -36,7 +35,7 @@ public class GlobalExceptionHandler {
         OperationOutcomeDto outcome = OperationOutcomeDto.of(
                 "error",
                 "structure",
-                "JSON de requisição malformado ou sintaticamente inválido: " + ex.getMostSpecificCause().getMessage(),
+                "JSON de requisição malformado ou sintaticamente inválido",
                 "request.body");
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(outcome);
     }
@@ -128,17 +127,6 @@ public class GlobalExceptionHandler {
                 "lab.remote"
         );
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(outcome);
-    }
-
-    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
-    public ResponseEntity<OperationOutcomeDto> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex) {
-        OperationOutcomeDto outcome = OperationOutcomeDto.of(
-                "error",
-                "not-supported",
-                "Content-Type não suportado: " + ex.getContentType(),
-                "request.headers"
-        );
-        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE).body(outcome);
     }
 
     @ExceptionHandler({ServletRequestBindingException.class, MethodArgumentTypeMismatchException.class})

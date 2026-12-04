@@ -74,7 +74,7 @@ public class LabLegacyClient {
             }
 
             if (response.statusCode() >= 400) {
-                throw new LabUnavailableException("Laboratório remoto rejeitou a requisição com HTTP " + response.statusCode() + ": " + response.body());
+                throw new LabUnavailableException("Laboratório remoto rejeitou a requisição com HTTP " + response.statusCode());
             }
 
             String corpo = response.body();
@@ -92,7 +92,7 @@ public class LabLegacyClient {
             if (e.getCause() instanceof HttpTimeoutException) {
                 throw new LabTimeoutException("Tempo limite excedido ao aguardar resposta do laboratório (" + timeoutEfetivoMs + " ms)", e);
             }
-            throw new LabUnavailableException("Falha na comunicação ou laboratório indisponível: " + e.getMessage(), e);
+            throw new LabUnavailableException("Falha na comunicação ou laboratório indisponível", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new LabUnavailableException("Envio de requisição para o laboratório foi interrompido", e);

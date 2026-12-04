@@ -197,7 +197,7 @@ npm run dev
    Entre como `administrador` para consultar o painel de auditoria; `editor` pode editar e salvar configurações, mas não acessar a auditoria.
 3. **Fluxo clínico síncrono.** Da raiz do repositório, envie o `ServiceRequest` sintético do MVP a `POST /api/v1/clinical/requests`. O pedido usa o código LOINC `2345-7`, traduzido para `LAB-042` na chamada ao laboratório. A resposta esperada é `200 OK` com um `Bundle` `collection` contendo `DiagnosticReport` e `Observation` com o código LOINC `2345-7`.
 4. **Troca de versão / V3 / auditoria:** salvar três configurações válidas e conferir `/api/config/versoes`, `/api/config/ativa` e `/api/auditoria` (passo 6).
-5. **Erros e recuperação:** reproduzir 400/422/502/504 e confirmar que o pedido válido seguinte retorna `200` (passo 7).
+5. **Erros e recuperação:** reproduzir 400/415/422/502/504 e confirmar que o pedido válido seguinte retorna `200` (passo 7).
 
 **Linux / macOS (bash):**
 ```bash
@@ -298,15 +298,9 @@ node -e "const p=require('./fhirsus/src/main/resources/exemplos-mapeamento-mvp.j
 curl -s -o /tmp/r422-sem-codigo.json -w "422 sem codigo -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
   -H "Content-Type: application/fhir+json" --data-binary '@/tmp/api03-sem-codigo.json'
 
-# 502 - falha simulada do laboratório (header só tem efeito com lab.mock.simulacao-habilitada=true)
-curl -s -o /tmp/r502.json -w "502 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
-  -H "Content-Type: application/fhir+json" -H "X-Simular-Falha-Lab: true" \
-  --data-binary "@$OK"
-
-# 504 - timeout simulado: delay maior que lab.client.timeout-ms (padrão 5000 ms)
-curl -s -o /tmp/r504.json -w "504 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
-  -H "Content-Type: application/fhir+json" -H "X-Simular-Delay-Lab-Ms: 7000" \
-  --data-binary "@$OK"
+# 415 - Content-Type não suportado
+curl -s -o /tmp/r415.json -w "415 -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
+  -H "Content-Type: text/plain" --data-binary "@$OK"
 
 # recuperação
 curl -s -o /tmp/r200.json -w "recuperacao -> %{http_code}\n" -X POST "$BASE/api/v1/clinical/requests" \
@@ -332,20 +326,27 @@ $semCodigo = $ok | ConvertFrom-Json
 $semCodigo.PSObject.Properties.Remove('code')
 try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body ($semCodigo | ConvertTo-Json -Depth 20) } catch { "422 sem codigo -> $([int]$_.Exception.Response.StatusCode)" }
 
-# 502 - falha simulada do laboratório
-try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Headers @{ "X-Simular-Falha-Lab" = "true" } -Body $ok } catch { "502 -> $([int]$_.Exception.Response.StatusCode)" }
-
-# 504 - timeout simulado (7000 ms > lab.client.timeout-ms padrão 5000 ms)
-try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Headers @{ "X-Simular-Delay-Lab-Ms" = "7000" } -Body $ok } catch { "504 -> $([int]$_.Exception.Response.StatusCode)" }
+# 415 - Content-Type não suportado
+try { Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "text/plain" -Body $ok } catch { "415 -> $([int]$_.Exception.Response.StatusCode)" }
 
 # recuperação
 $r = Invoke-WebRequest -Method Post -Uri "$base/api/v1/clinical/requests" -ContentType "application/fhir+json" -Body $ok
 "recuperacao -> $($r.StatusCode)"
 ```
 
-Esperado: 400, 422, 502 e 504 retornam `OperationOutcome`; a requisição final retorna `200` com Bundle `collection`. Os headers `X-Simular-*` só funcionam com `lab.mock.simulacao-habilitada=true` (padrão do demo); em produção, defina `false`.
+**Falha do laboratório (`502`):** `deveResponderComErroQuandoLaboratorioFalharEProcessarProximoPedido` envia o pedido clínico a um laboratório de teste que responde `500`. O Gateway devolve `502` com `OperationOutcome`; após restaurar o laboratório, o pedido seguinte retorna `200`.
 
-O [roteiro de validação em ambiente limpo](docs/validacao/API-03-ROTEIRO.md) reúne pré-requisitos, preparação do banco, verificações e critérios de aceite. Registre as saídas reais e o SHA somente após executar o roteiro no candidato escolhido.
+**Timeout do laboratório (`504`):** `deveRecuperarCom200AposTimeoutDoLaboratorio` configura um timeout de `200 ms` e um laboratório de teste que demora `700 ms`. O Gateway devolve `504` com `OperationOutcome`; o pedido válido seguinte retorna `200`.
+
+Execute os dois cenários HTTP a partir da pasta `fhirsus`:
+
+```bash
+mvn -o -B -q '-Dtest=FluxoClinicoIntegracaoTest' test
+```
+
+Esperado no contrato clínico: `400`, `415`, `422`, `502` e `504` retornam `OperationOutcome`; após a falha, um pedido válido retorna `200` com Bundle `collection`. Os comandos manuais acima exercitam diretamente `400`, `415`, `422` e `200`; os testes HTTP exercitam `502`, `504` e a recuperação. A rota clínica ignora headers de simulação; `X-Mock-*` pertence somente a `/mock/lab/pedidos`.
+
+O [roteiro de validação em ambiente limpo](docs/validacao/ROTEIRO.md) reúne pré-requisitos, preparação do banco, verificações e critérios de aceite. Registre as saídas reais e o SHA somente após executar o roteiro no candidato escolhido.
 
 ## Integração contínua e fluxo de branches
 
