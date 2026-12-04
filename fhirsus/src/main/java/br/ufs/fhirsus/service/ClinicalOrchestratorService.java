@@ -175,7 +175,7 @@ public class ClinicalOrchestratorService {
                         ? item.get("codigoExame").asText()
                         : item.path("codigo_analise").asText(null);
                 if (cod == null || cod.isBlank()) {
-                    throw new br.ufs.fhirsus.exception.InvalidPayloadException("Item do laudo laboratorial sem código de exame ('codigoExame' ou 'codigo_analise')");
+                    throw new br.ufs.fhirsus.exception.LabUnavailableException("Item do laudo laboratorial sem código de exame ('codigoExame' ou 'codigo_analise')");
                 }
                 itemNormalizado.put("codigoExame", cod);
 
@@ -265,6 +265,9 @@ public class ClinicalOrchestratorService {
             "valueTime", "valueDateTime", "valuePeriod"
     ));
 
+    private static final java.util.regex.Pattern NUMERO_DECIMAL =
+            java.util.regex.Pattern.compile("[-+]?\\d+([.,]\\d+)?");
+
     private void aplicarResultado(ObjectNode observation, JsonNode resultado) {
         // 1. Preserva integralmente qualquer value[x] alternativo (ex.: valueCodeableConcept, valueBoolean)
         String valorAlternativo = VALUE_X_FIELDS.stream()
@@ -280,10 +283,16 @@ public class ClinicalOrchestratorService {
             return;
         }
 
-        // 2. Preserva valueQuantity gerado pelo motor quando já possui value numérico (ex.: para_decimal)
+        // 2. Preserva valueQuantity gerado pelo motor quando já possui value numérico (ex.: para_decimal).
+        //    Mas se a quantidade vier sem unidade e o texto original trouxer a unidade (ex.: "99 mg/dL"),
+        //    preservar o valueQuantity descartaria informação clínica; nesse caso cai no fallback textual.
         if (observation.has("valueQuantity") && observation.get("valueQuantity").isObject()) {
             ObjectNode vq = (ObjectNode) observation.get("valueQuantity");
-            if (vq.path("value").isNumber()) {
+            boolean quantidadeSemUnidade = !vq.hasNonNull("unit") && !vq.hasNonNull("code");
+            boolean textoResultadoTrazUnidade = resultado != null && resultado.isString()
+                    && !resultado.asText().isBlank()
+                    && !NUMERO_DECIMAL.matcher(resultado.asText().trim()).matches();
+            if (vq.path("value").isNumber() && !(quantidadeSemUnidade && textoResultadoTrazUnidade)) {
                 VALUE_X_FIELDS.stream().filter(f -> !f.equals("valueQuantity")).forEach(observation::remove);
                 return;
             }
