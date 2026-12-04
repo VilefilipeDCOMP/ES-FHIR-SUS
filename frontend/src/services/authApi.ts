@@ -1,8 +1,10 @@
 import type {
+  CadastroUsuarioPayload,
   ErroValidacao,
   IdentidadeUsuario,
   PapelUsuario,
   RegistroAuditoriaConfig,
+  ResumoUsuario,
 } from '../types/ui';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api/config';
@@ -25,6 +27,18 @@ export class AcessoNegadoError extends Error {
   constructor(mensagem = 'Seu perfil não possui permissão para acessar este recurso.') {
     super(mensagem);
     this.name = 'AcessoNegadoError';
+  }
+}
+
+export class GestaoUsuariosApiError extends Error {
+  readonly status: number;
+  readonly campo?: string;
+
+  constructor(mensagem: string, status: number, campo?: string) {
+    super(mensagem);
+    this.name = 'GestaoUsuariosApiError';
+    this.status = status;
+    this.campo = campo;
   }
 }
 
@@ -200,24 +214,106 @@ function extrairIdentidade(body: unknown): IdentidadeUsuario | null {
   };
 }
 
+function extrairResumoUsuario(item: unknown): ResumoUsuario | null {
+  if (!ehObjetoPlano(item)) return null;
+  if (typeof item.id !== 'number' || !Number.isFinite(item.id)) return null;
+  if (typeof item.login !== 'string' || !item.login.trim()) return null;
+  if (!ehPapelUsuario(item.papel)) return null;
+  if (typeof item.ativo !== 'boolean') return null;
+  return {
+    id: item.id,
+    login: item.login,
+    papel: item.papel,
+    ativo: item.ativo,
+  };
+}
+
 export interface AuthGateway {
   modoAutenticacaoAtivo: boolean;
   autenticar(usuario: string, senha: string): Promise<IdentidadeUsuario>;
   restaurarSessao(): Promise<IdentidadeUsuario | null>;
   sair(): void;
   consultarAuditoria(): Promise<RegistroAuditoriaConfig[]>;
+  listarUsuarios(): Promise<ResumoUsuario[]>;
+  cadastrarUsuario(dados: CadastroUsuarioPayload): Promise<ResumoUsuario>;
+  desativarUsuario(id: number): Promise<ResumoUsuario>;
 }
 
 const emAmbienteDeTeste = import.meta.env.MODE === 'test';
 const usarMock = emAmbienteDeTeste || import.meta.env.VITE_USE_MOCK_API === 'true';
 
-function montarHeadersAuth(cabecalho: string | null): Record<string, string> {
+function montarHeadersAuth(
+  cabecalho: string | null,
+  opcoes: { comJson?: boolean; comCsrf?: boolean } = {}
+): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Requested-With': 'XMLHttpRequest',
   };
+  if (opcoes.comJson) headers['Content-Type'] = 'application/json';
   if (cabecalho) headers.Authorization = cabecalho;
+  if (opcoes.comCsrf) {
+    const csrf = obterTokenCsrf();
+    if (csrf) headers['X-XSRF-TOKEN'] = csrf;
+  }
   return headers;
+}
+
+async function executarRequisicaoAuth(
+  caminho: string,
+  opcoes: {
+    method?: 'GET' | 'POST' | 'PATCH';
+    body?: unknown;
+    comCsrf?: boolean;
+    mensagemFalhaPadrao: string;
+    tratarOutcomeEmErro?: boolean;
+  }
+): Promise<unknown> {
+  const cabecalho = obterCabecalhoAuth();
+  const comJson = opcoes.body !== undefined;
+  const headers = montarHeadersAuth(cabecalho, {
+    comJson,
+    comCsrf: opcoes.comCsrf,
+  });
+
+  const init: RequestInit = { headers };
+  if (opcoes.method && opcoes.method !== 'GET') init.method = opcoes.method;
+  if (comJson) init.body = JSON.stringify(opcoes.body);
+
+  const res = await fetch(`${API_ROOT}${caminho}`, init);
+  const novoCsrf = res.headers.get('X-XSRF-TOKEN');
+  if (novoCsrf) definirTokenCsrf(novoCsrf);
+
+  const body = await lerJsonSeguro<unknown>(res);
+  if (res.status === 401) {
+    const msg = extrairMensagemErroAuth(body, 401);
+    if (cabecalho) notificarSessaoInvalida(msg);
+    throw new NaoAutenticadoError(msg);
+  }
+  if (res.status === 403) {
+    throw new AcessoNegadoError(extrairMensagemErroAuth(body, 403));
+  }
+  if (!res.ok) {
+    if (opcoes.tratarOutcomeEmErro) {
+      const outcome = extrairErrosOperationOutcome(body, res.status)?.[0];
+      if (outcome) {
+        const campo = outcome.local.startsWith('OperationOutcome') ? undefined : outcome.local;
+        throw new GestaoUsuariosApiError(outcome.motivo, res.status, campo);
+      }
+      if (ehObjetoPlano(body)) {
+        const msg =
+          typeof body.mensagem === 'string' && body.mensagem.trim()
+            ? body.mensagem.trim()
+            : typeof body.message === 'string' && body.message.trim()
+            ? body.message.trim()
+            : null;
+        if (msg) throw new GestaoUsuariosApiError(msg, res.status);
+      }
+    }
+    throw new Error(`${opcoes.mensagemFalhaPadrao} (HTTP ${res.status}).`);
+  }
+
+  return body;
 }
 
 export const httpAuthApi: AuthGateway = {
@@ -283,23 +379,9 @@ export const httpAuthApi: AuthGateway = {
   },
 
   async consultarAuditoria(): Promise<RegistroAuditoriaConfig[]> {
-    const cabecalho = obterCabecalhoAuth();
-    const res = await fetch(`${API_ROOT}/auditoria`, {
-      headers: montarHeadersAuth(cabecalho),
+    const body = await executarRequisicaoAuth('/auditoria', {
+      mensagemFalhaPadrao: 'Falha ao consultar auditoria',
     });
-
-    const body = await lerJsonSeguro<unknown>(res);
-    if (res.status === 401) {
-      const msg = extrairMensagemErroAuth(body, 401);
-      if (cabecalho) notificarSessaoInvalida(msg);
-      throw new NaoAutenticadoError(msg);
-    }
-    if (res.status === 403) {
-      throw new AcessoNegadoError(extrairMensagemErroAuth(body, 403));
-    }
-    if (!res.ok) {
-      throw new Error(`Falha ao consultar auditoria (HTTP ${res.status}).`);
-    }
 
     if (!Array.isArray(body)) {
       throw new Error('Resposta de /api/auditoria fora do contrato esperado.');
@@ -311,6 +393,56 @@ export const httpAuthApi: AuthGateway = {
       versaoAnterior: typeof item.versaoAnterior === 'number' ? item.versaoAnterior : null,
       responsavel: typeof item.responsavel === 'string' ? item.responsavel : '',
     }));
+  },
+
+  async listarUsuarios(): Promise<ResumoUsuario[]> {
+    const body = await executarRequisicaoAuth('/usuarios', {
+      mensagemFalhaPadrao: 'Falha ao listar contas de usuários',
+      tratarOutcomeEmErro: true,
+    });
+
+    if (!Array.isArray(body)) {
+      throw new Error('Resposta de /api/usuarios fora do contrato esperado.');
+    }
+
+    return body
+      .map(extrairResumoUsuario)
+      .filter((item): item is ResumoUsuario => item !== null);
+  },
+
+  async cadastrarUsuario(dados: CadastroUsuarioPayload): Promise<ResumoUsuario> {
+    const body = await executarRequisicaoAuth('/usuarios', {
+      method: 'POST',
+      comCsrf: true,
+      body: {
+        login: dados.login,
+        senha: dados.senha,
+        papel: dados.papel,
+      },
+      mensagemFalhaPadrao: 'Falha ao cadastrar conta de usuário',
+      tratarOutcomeEmErro: true,
+    });
+
+    const usuario = extrairResumoUsuario(body);
+    if (!usuario) {
+      throw new Error('Resposta de cadastro em /api/usuarios fora do contrato esperado.');
+    }
+    return usuario;
+  },
+
+  async desativarUsuario(id: number): Promise<ResumoUsuario> {
+    const body = await executarRequisicaoAuth(`/usuarios/${id}/desativar`, {
+      method: 'PATCH',
+      comCsrf: true,
+      mensagemFalhaPadrao: 'Falha ao desativar conta de usuário',
+      tratarOutcomeEmErro: true,
+    });
+
+    const usuario = extrairResumoUsuario(body);
+    if (!usuario) {
+      throw new Error('Resposta de desativação em /api/usuarios fora do contrato esperado.');
+    }
+    return usuario;
   },
 };
 
