@@ -22,6 +22,10 @@ import {
 import { extrairCamposSimples } from '../utils/jsonIngest';
 import { SemConfigAtivaError, type MappingGateway } from '../services/mappingGateway';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
+import {
+  sintaxeJsonataValida,
+  validarParametroTransformacao,
+} from '../utils/validarMapeamentoPorSentido';
 import { caminhoLegadoDaRegra, ordenarRegrasPelosCampos, trocarPosicaoDosCampos } from '../utils/fieldOrder';
 import {
   analisarCaminhoDestino,
@@ -319,6 +323,34 @@ export function useMappingWorkspace(
         };
       }
 
+      if (regraNormalizada.tipoConversao === 'TRANSFORMACAO') {
+        const erroTransformacao = validarParametroTransformacao(regraNormalizada.parametroConversao);
+        if (erroTransformacao) {
+          return {
+            ok: false,
+            erro: erroTransformacao,
+          };
+        }
+      } else if (
+        regraNormalizada.tipoConversao === 'EXPRESSAO' &&
+        !sintaxeJsonataValida(regraNormalizada.parametroConversao)
+      ) {
+        return {
+          ok: false,
+          erro: 'Informe uma expressão JSONata válida para a regra EXPRESSAO.',
+        };
+      }
+
+      if (
+        regraNormalizada.condicaoObrigatoriedade &&
+        !sintaxeJsonataValida(regraNormalizada.condicaoObrigatoriedade)
+      ) {
+        return {
+          ok: false,
+          erro: 'Informe uma condição JSONata válida para condicaoObrigatoriedade.',
+        };
+      }
+
       // valida conflitos de destino no sentido atual antes de comitar no rascunho
       const mapAtual = draftConfig.mapeamentos.find((m) => m.recurso === recursoAtual);
       const listaAtual =
@@ -350,6 +382,21 @@ export function useMappingWorkspace(
           return {
             ok: false,
             erro: 'Regras do tipo CONSTANTE não possuem caminho de origem para gerar regra inversa automática.',
+          };
+        }
+        if (
+          regraNormalizada.tipoConversao === 'TRANSFORMACAO' ||
+          regraNormalizada.tipoConversao === 'EXPRESSAO'
+        ) {
+          return {
+            ok: false,
+            erro: `Regras do tipo ${regraNormalizada.tipoConversao} não permitem gerar regra inversa automática.`,
+          };
+        }
+        if (regraNormalizada.condicaoObrigatoriedade) {
+          return {
+            ok: false,
+            erro: 'Regras com condição de obrigatoriedade não permitem gerar regra inversa automática.',
           };
         }
         const destinoInverso = converterOrigemParaDestinoInverso(regraNormalizada.caminhoOrigem);

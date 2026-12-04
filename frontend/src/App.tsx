@@ -314,7 +314,7 @@ export function App() {
               : regraEmEdicao.caminhoOrigem
           }->${regraEmEdicao.caminhoDestino}:${regraEmEdicao.tipoConversao}:${
             regraEmEdicao.parametroConversao ?? ''
-          }`}
+          }:${regraEmEdicao.condicaoObrigatoriedade ?? ''}`}
           regra={regraEmEdicao}
           somenteConstante={novaRegra}
           sentido={ws.sentidoAtual}
