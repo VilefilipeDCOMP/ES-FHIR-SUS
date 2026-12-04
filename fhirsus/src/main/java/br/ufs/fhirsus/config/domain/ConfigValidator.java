@@ -6,6 +6,7 @@ import br.ufs.fhirsus.map.DominioValores;
 import br.ufs.fhirsus.map.Mapeamento;
 import br.ufs.fhirsus.map.MapeamentoConfig;
 import br.ufs.fhirsus.map.RegraCampo;
+import br.ufs.fhirsus.map.SentidoConversao;
 import br.ufs.fhirsus.map.TipoConversao;
 import br.ufs.fhirsus.map.ValidacaoCaminhos;
 import java.util.ArrayList;
@@ -90,21 +91,24 @@ public class ConfigValidator {
             erros.add(new ErroValidacao(p, "deve ter ao menos 1 regra em toLegado ou toFHIR"));
             return;
         }
-        validarRegras(m.toLegado(), p + ".toLegado", dominios, erros);
-        validarRegras(m.toFHIR(), p + ".toFHIR", dominios, erros);
+        validarRegras(m.toLegado(), p + ".toLegado", m.recurso(), SentidoConversao.TO_LEGADO, dominios, erros);
+        validarRegras(m.toFHIR(), p + ".toFHIR", m.recurso(), SentidoConversao.TO_FHIR, dominios, erros);
     }
 
-    private void validarRegras(List<RegraCampo> regras, String p, Set<String> dominios,
-                               List<ErroValidacao> erros) {
+    private void validarRegras(List<RegraCampo> regras, String p, String recurso, SentidoConversao sentido,
+                               Set<String> dominios, List<ErroValidacao> erros) {
+        String origemFhir = sentido == SentidoConversao.TO_LEGADO ? recurso : null;
+        String destinoFhir = sentido == SentidoConversao.TO_FHIR ? recurso : null;
         for (int i = 0; i < regras.size(); i++) {
-            validarRegra(regras.get(i), p + "[" + i + "]", dominios, erros);
+            validarRegra(regras.get(i), p + "[" + i + "]", origemFhir, dominios, erros);
         }
-        ValidacaoCaminhos.errosDestino(regras.stream().map(RegraCampo::getCaminhoDestino).toList())
+        ValidacaoCaminhos.errosDestino(regras.stream().map(RegraCampo::getCaminhoDestino).toList(), destinoFhir)
                 .forEach((i, msg) -> erros.add(new ErroValidacao(
                         i < 0 ? p : p + "[" + i + "].caminhoDestino", msg)));
     }
 
-    private void validarRegra(RegraCampo r, String rp, Set<String> dominios, List<ErroValidacao> erros) {
+    private void validarRegra(RegraCampo r, String rp, String origemFhir, Set<String> dominios,
+                              List<ErroValidacao> erros) {
         TipoConversao tipo = r.getTipoConversao();
         if (tipo == null) {
             erros.add(new ErroValidacao(rp + ".tipoConversao",
@@ -120,7 +124,7 @@ public class ConfigValidator {
             if (vazio(r.getCaminhoOrigem())) {
                 erros.add(new ErroValidacao(rp + ".caminhoOrigem", "obrigatório (exceto em CONSTANTE)"));
             } else {
-                String erro = ValidacaoCaminhos.erroOrigem(r.getCaminhoOrigem());
+                String erro = ValidacaoCaminhos.erroOrigem(r.getCaminhoOrigem(), origemFhir);
                 if (erro != null) {
                     erros.add(new ErroValidacao(rp + ".caminhoOrigem", erro));
                 }
@@ -146,7 +150,7 @@ public class ConfigValidator {
             case DOMINIO -> {
                 if (vazio(parametro)) {
                     erros.add(new ErroValidacao(campo, "obrigatório em DOMINIO (nome do domínio)"));
-                } else if (!dominios.contains(parametro)) {
+                } else if (!dominios.contains(parametro.strip())) {
                     erros.add(new ErroValidacao(campo, "domínio inexistente: " + parametro));
                 }
             }

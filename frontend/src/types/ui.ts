@@ -51,6 +51,20 @@ export type EstadoConexaoApi = 'SINCRONIZADO' | 'SEM_CONFIG_ATIVA' | 'ERRO_CONSU
 
 export type OrigemResultado = 'MOTOR' | 'PREVIA_LOCAL';
 
+export type PapelUsuario = 'ADMINISTRADOR' | 'EDITOR';
+
+export interface IdentidadeUsuario {
+  usuario: string;
+  papel: PapelUsuario;
+}
+
+export interface RegistroAuditoriaConfig {
+  datahora: string;
+  versaoAtual: number;
+  versaoAnterior: number | null;
+  responsavel: string;
+}
+
 export interface ResultadoOperacao {
   acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR';
   sucesso: boolean;

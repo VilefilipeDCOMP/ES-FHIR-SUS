@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
 import br.ufs.fhirsus.config.web.ApiExceptionHandler;
@@ -60,7 +61,7 @@ class ConfigControllerTest {
 
     @Test
     void aceitaMapeamentoMvpSinteticoNaValidacaoESalvamento() throws Exception {
-        var mvp = Fixtures.ler("mapeamento-mvp-sintetico.json");
+        var mvp = ConfiguracaoSinteticaTeste.conteudo();
 
         mvc.perform(post("/api/config/validar").contentType("application/json").content(mvp))
                 .andExpect(status().isOk())
@@ -72,9 +73,31 @@ class ConfigControllerTest {
                 .andExpect(jsonPath("$.ativa").value(true));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/config/validar", "/api/config", "/api/config/testar"})
+    void retorna422ComOLocalDoCaminhoFhirInexistente(String rota) throws Exception {
+        var config = """
+            {"mapeamentos":[{"recurso":"Observation","toFHIR":[
+              {"caminhoOrigem":"$.resultado","caminhoDestino":"valueQuantity.valorInexistente",
+               "tipoConversao":"DIRETA","obrigatorio":true}]}]}
+            """;
+        String corpo = rota.endsWith("/testar")
+                ? """
+                    {"config":%s,"recurso":"Observation","sentido":"LEGADO_PARA_FHIR","exemploJson":{"resultado":42}}
+                    """.formatted(config)
+                : config;
+
+        mvc.perform(post(rota).contentType("application/json").content(corpo))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.erro").value("CONFIG_INVALIDA"))
+                .andExpect(jsonPath("$.detalhes.length()").value(1))
+                .andExpect(jsonPath("$.detalhes[0].caminho").value("mapeamentos[0].toFHIR[0].caminhoDestino"));
+        assertEquals(0, configRepo.count());
+    }
+
     @Test
     void rejeitaTransformacaoEExpressaoInvalidasCom422PreservandoConfigAtiva() throws Exception {
-        mvc.perform(post("/api/config").contentType("application/json").content(Fixtures.ler("mapeamento-mvp-sintetico.json")))
+        mvc.perform(post("/api/config").contentType("application/json").content(ConfiguracaoSinteticaTeste.conteudo()))
                 .andExpect(status().isCreated());
 
         var jsonInvalido = """
@@ -98,6 +121,44 @@ class ConfigControllerTest {
         mvc.perform(get("/api/config/ativa"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.versao").value(1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "formatar_data(uuuu-dd, dd/MM/uuuu)",
+        "formatar_data(YYYY-MM-dd, uuuu-MM-dd)",
+        "formatar_data(uuuu-MM-EEE, uuuu-MM-dd)",
+        "formatar_data([uuuu]-MM-dd, dd/MM/uuuu)",
+        "formatar_data(uuuu-MM-dd B, uuuu-MM-dd HH:mm)"
+    })
+    void rejeitaPadroesTemporaisIncompletosCom422ConfigInvalida(String parametro) throws Exception {
+        var json = """
+            {"mapeamentos":[{"recurso":"Patient","toFHIR":[
+              {"caminhoOrigem":"$.campo","caminhoDestino":"birthDate","tipoConversao":"TRANSFORMACAO","parametroConversao":"%s","obrigatorio":true}]}]}
+            """.formatted(parametro);
+
+        mvc.perform(post("/api/config/validar").contentType("application/json").content(json))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.erro").value("CONFIG_INVALIDA"))
+                .andExpect(jsonPath("$.detalhes[0].caminho").value("mapeamentos[0].toFHIR[0].parametroConversao"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "formatar_data(uuuu-MM-dd, dd/MM/uuuu)",
+        "formatar_data(dd/MM/yyyy G, uuuu-MM-dd)",
+        "formatar_data(uuuuMMdd[ HHmmss], dd/MM/uuuu[ HH:mm:ssXXX], UTC)",
+        "formatar_data(uuuu-MM-dd hh:mm B, uuuu-MM-dd HH:mm)"
+    })
+    void aceitaPadroesTemporaisValidosCom200NaValidacaoHttp(String parametro) throws Exception {
+        var json = """
+            {"mapeamentos":[{"recurso":"Patient","toFHIR":[
+              {"caminhoOrigem":"$.campo","caminhoDestino":"birthDate","tipoConversao":"TRANSFORMACAO","parametroConversao":"%s","obrigatorio":true}]}]}
+            """.formatted(parametro);
+
+        mvc.perform(post("/api/config/validar").contentType("application/json").content(json))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valida").value(true));
     }
 
     @ParameterizedTest

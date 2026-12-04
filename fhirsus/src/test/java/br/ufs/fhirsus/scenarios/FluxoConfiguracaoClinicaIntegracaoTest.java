@@ -168,7 +168,7 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
         }).doAnswer(chamada -> resultadoSintetico(chamada.getArgument(0)))
                 .when(labClient).enviarPedidoLegado(any(), anyBoolean(), anyLong());
 
-        String pedido = json.readTree(lerFixture("fixtures/exemplos-mapeamento-mvp.json"))
+        String pedido = json.readTree(ConfiguracaoSinteticaTeste.exemplos())
                 .at("/ServiceRequest/fhir").toString();
         String endpointClinico = "/api/v1/clinical/requests";
         var primeira = cliente.sendAsync(requisicaoPostJson(endpointClinico, pedido, FHIR_JSON),
@@ -219,7 +219,7 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
     void deveRejeitarLaudoInvalidadoPelaRegraAtivaERecuperar(
             String destino, String valor, String diagnostico) throws Exception {
         simularLaudoSintetico();
-        String pedido = json.readTree(lerFixture("fixtures/exemplos-mapeamento-mvp.json"))
+        String pedido = json.readTree(ConfiguracaoSinteticaTeste.exemplos())
                 .at("/ServiceRequest/fhir").toString();
         String invalida = configuracaoMvpComRegraConstanteDeLaudo(destino, valor);
         assertThat(ativarConfiguracao(invalida)).isEqualTo(1);
@@ -249,7 +249,7 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
             }
         }
         assertThat(ativarConfiguracao(ativaSemLaudo.toString())).isEqualTo(1);
-        String pedido = json.readTree(lerFixture("fixtures/exemplos-mapeamento-mvp.json"))
+        String pedido = json.readTree(ConfiguracaoSinteticaTeste.exemplos())
                 .at("/ServiceRequest/fhir").toString();
         HttpResponse<String> rejeicao = postJson("/api/v1/clinical/requests", pedido, FHIR_JSON);
         assertThat(rejeicao.statusCode()).as("Corpo recebido: %s", rejeicao.body()).isEqualTo(422);
@@ -347,13 +347,26 @@ class FluxoConfiguracaoClinicaIntegracaoTest {
     }
 
     @Test
-    void deveProcessarFluxoClinicoComMapeamentoMvpSinteticoAtivoContraMockDoLaboratorio() throws Exception {
-        String configMvp = lerFixture("mapeamento-mvp-sintetico.json");
-        HttpResponse<String> salvamento = postJson("/api/config", configMvp, JSON_MEDIA_TYPE);
+    void deveProcessarFluxoDocumentadoComMapeamentoMvpEExameLoinc() throws Exception {
+        assertThat(ativarConfiguracao(ConfiguracaoSinteticaTeste.conteudo())).isEqualTo(1);
+        String pedido = json.readTree(ConfiguracaoSinteticaTeste.exemplos()).required("ServiceRequest")
+                .required("fhir").toString();
+
+        HttpResponse<String> resposta = postJson("/api/v1/clinical/requests", pedido, FHIR_JSON);
+
+        verificarBundleComCodigoObservacao(resposta, "2345-7");
+        JsonNode bundle = json.readTree(resposta.body());
+        assertThat(bundle.at("/entry/1/resource/code/coding/0/system").asText()).isEqualTo("http://loinc.org");
+    }
+
+    @Test
+    void deveProcessarFluxoClinicoComMapeamentoDemoAtivoContraMockDoLaboratorio() throws Exception {
+        String configDemo = lerFixture("fixtures/mapeamento-demo-sintetico.json");
+        HttpResponse<String> salvamento = postJson("/api/config", configDemo, JSON_MEDIA_TYPE);
         assertThat(salvamento.statusCode()).isEqualTo(201);
 
-        String pedidoMvp = lerFixture("fixtures/solicitacao-bundle-entrada.json");
-        HttpResponse<String> resposta = postJson("/api/v1/clinical/requests", pedidoMvp, FHIR_JSON);
+        String pedido = lerFixture("fixtures/solicitacao-bundle-entrada.json");
+        HttpResponse<String> resposta = postJson("/api/v1/clinical/requests", pedido, FHIR_JSON);
 
         assertThat(resposta.statusCode()).as("Corpo recebido: %s", resposta.body()).isEqualTo(200);
         var validacao = validador.validar(resposta.body(), "Bundle");

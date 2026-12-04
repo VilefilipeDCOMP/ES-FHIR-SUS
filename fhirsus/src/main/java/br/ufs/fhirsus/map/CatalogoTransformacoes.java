@@ -44,12 +44,12 @@ public final class CatalogoTransformacoes {
         if (parametro == null) {
             throw new IllegalArgumentException("Informe a transformação em parametroConversao.");
         }
-        var funcao = FUNCOES.get(parametro.strip());
+        String nome = parametro.strip();
+        var funcao = FUNCOES.get(nome);
         if (funcao != null) {
             return funcao;
         }
 
-        String nome = parametro.strip();
         var emCache = CACHE_FORMATADORES.get(nome);
         if (emCache != null) {
             return emCache;

@@ -7,7 +7,7 @@ Este módulo implementa a interface do usuário para mapeamento bidirecional de 
 
 - **Ambiente:** Local com dados sintéticos (`sistema-demo`).
 - **Autenticação:** Sem autenticação na interface atual.
-- **Regras do Motor:** `COPIAR` e `TABELA` em caminhos simples (`DT05`).
+- **Regras do Motor:** edição visual de `DIRETA`, `DOMINIO`, `CONSTANTE`, `TRANSFORMACAO` (`apenas_numeros`, `para_decimal` e `formatar_data(...)`), `EXPRESSAO` (JSONata com `$valor` e `$raiz`) e `condicaoObrigatoriedade` opcional (inversão automática restrita a `DIRETA` e `DOMINIO` sem condição).
 - **Recursos FHIR R4:** 8 recursos oficiais (`ServiceRequest`, `DiagnosticReport`, `Observation`, `Patient`, etc.).
 
 ## Requisitos

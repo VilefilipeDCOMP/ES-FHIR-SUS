@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.config.domain.ConfigParser;
 import br.ufs.fhirsus.config.domain.ConfigValidator;
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
 import br.ufs.fhirsus.config.service.AuditoriaService;
@@ -69,10 +70,10 @@ class TestarConversaoControllerTest {
 
     @BeforeAll
     void carregarFixturesMvp() {
-        configMvpJson = Fixtures.ler("mapeamento-mvp-sintetico.json");
+        configMvpJson = ConfiguracaoSinteticaTeste.conteudo();
         configMvpNode = JSON.readTree(configMvpJson);
         configMvp = configParser.parse(configMvpJson);
-        exemplosMvp = JSON.readTree(Fixtures.ler("exemplos-mapeamento-mvp.json"));
+        exemplosMvp = JSON.readTree(ConfiguracaoSinteticaTeste.exemplos());
     }
 
     @BeforeEach

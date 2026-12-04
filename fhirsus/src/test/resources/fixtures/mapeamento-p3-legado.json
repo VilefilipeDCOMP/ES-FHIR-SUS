@@ -130,7 +130,8 @@
       "equivalencia": {
         "EXAME-001": "LAB-042",
         "GLICEMIA-01": "LAB-042",
-        "GLICOSE-01": "LAB-042"
+        "GLICOSE-01": "LAB-042",
+        "LAB-042": "LAB-042"
       }
     },
     {
@@ -138,6 +139,7 @@
       "equivalencia": {
         "LAB-042": "EXAME-001",
         "EXAME-001": "EXAME-001",
+        "GLICEMIA-01": "EXAME-001",
         "GLICOSE-01": "EXAME-001",
         "GLICOSE": "GLICOSE",
         "COLESTEROL-TOTAL": "COLESTEROL-TOTAL",

@@ -10,18 +10,18 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import br.ufs.fhirsus.config.entity.ConfigVersaoEntity;
-
-import org.springframework.test.util.AopTestUtils;
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.config.domain.*;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import br.ufs.fhirsus.config.repository.ConfigVersaoRepository;
+import br.ufs.fhirsus.config.repository.ConfigVersaoRepository.VersaoAtiva;
 import br.ufs.fhirsus.config.service.AuditoriaService;
 import br.ufs.fhirsus.config.service.ConfigService;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -31,6 +31,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 @SpringBootTest
@@ -109,7 +110,7 @@ class ConfigServiceTest {
 
     @Test
     void configInvalidaNuncaSubstituiAAtiva() {
-        service.salvar(Fixtures.ler("mapeamento-mvp-sintetico.json"));
+        service.salvar(ConfiguracaoSinteticaTeste.conteudo());
         var regraInvalida = """
             {"mapeamentos":[{"recurso":"Patient","toFHIR":[
               {"caminhoOrigem":"$.a","caminhoDestino":"birthDate","tipoConversao":"TRANSFORMACAO","parametroConversao":"inexistente","obrigatorio":false},
@@ -136,7 +137,7 @@ class ConfigServiceTest {
                 .when((AuditoriaService) alvo).registrar(anyInt(), any());
 
         assertThrows(IllegalStateException.class,
-                () -> service.salvar(Fixtures.ler("mapeamento-mvp-sintetico.json")));
+                () -> service.salvar(ConfiguracaoSinteticaTeste.conteudo()));
 
         assertEquals(1, configRepo.count(), "nova versão não pode ter sido salva");
         assertEquals(1, configRepo.findByAtivaTrue().orElseThrow().getVersao(), "a anterior continua ativa");
@@ -148,17 +149,29 @@ class ConfigServiceTest {
     void reutilizaModeloEmCacheNaMesmaVersaoEAtualizaImediatamenteNaTroca() {
         assertTrue(service.ativaComoModelo().isEmpty());
 
-        service.salvar(Fixtures.ler("config-valida.json"));
+        var entidadeV1 = service.salvar(Fixtures.ler("config-valida.json"));
         var v1Primeira = service.ativaComoModelo().orElseThrow();
         var v1Segunda = service.ativaComoModelo().orElseThrow();
         assertSame(v1Primeira, v1Segunda);
+        assertNull(configRepo.findVersaoAtiva(entidadeV1.getId(), entidadeV1.getVersao())
+                .orElseThrow().conteudo());
 
-        service.salvar(Fixtures.ler("mapeamento-mvp-sintetico.json"));
+        var entidadeV2 = service.salvar(ConfiguracaoSinteticaTeste.conteudo());
         var v2Primeira = service.ativaComoModelo().orElseThrow();
         var v2Segunda = service.ativaComoModelo().orElseThrow();
         assertNotSame(v1Primeira, v2Primeira);
         assertSame(v2Primeira, v2Segunda);
         assertEquals(8, v2Primeira.mapeamentos().size());
+
+        entidadeV2.setAtiva(false);
+        configRepo.saveAndFlush(entidadeV2);
+        entidadeV1.setAtiva(true);
+        configRepo.saveAndFlush(entidadeV1);
+
+        var v1Reativada = service.ativaComoModelo().orElseThrow();
+        assertTrue(entidadeV1.getId() < entidadeV2.getId());
+        assertEquals(1, v1Reativada.mapeamentos().size());
+        assertSame(v1Reativada, service.ativaComoModelo().orElseThrow());
 
         // Limpeza direta do banco deve invalidar imediatamente
         auditoriaRepo.deleteAll();
@@ -168,54 +181,44 @@ class ConfigServiceTest {
         // Nova inserção começando novamente em versao=1 (com novo id) não deve ler cache antigo
         service.salvar(Fixtures.ler("config-valida.json"));
         var v1Recriada = service.ativaComoModelo().orElseThrow();
-        assertNotSame(v2Primeira, v1Recriada);
+        assertNotSame(v1Reativada, v1Recriada);
         assertEquals(1, v1Recriada.mapeamentos().size());
     }
 
     @Test
-    void evitaReParseEConsultaDeConteudoEnquantoVersaoAtivaNaoMudar() {
+    void leituraConcorrenteAtrasadaPreservaModeloDaReativacaoNoCache() throws Exception {
         var parserSpy = spy(new ConfigParser());
         var repoMock = mock(ConfigVersaoRepository.class);
         var auditoriaMock = mock(AuditoriaService.class);
         var serviceUnit = new ConfigService(parserSpy, repoMock, auditoriaMock);
 
         String conteudoV1 = Fixtures.ler("config-valida.json");
-        String conteudoV2 = Fixtures.ler("mapeamento-mvp-sintetico.json");
-        var entidadeV1 = mock(ConfigVersaoEntity.class);
-        when(entidadeV1.getId()).thenReturn(10L);
-        when(entidadeV1.getVersao()).thenReturn(1);
-        when(entidadeV1.getConteudo()).thenReturn(conteudoV1);
+        String conteudoV2 = ConfiguracaoSinteticaTeste.conteudo();
+        var leituraV2Iniciada = new CountDownLatch(1);
+        var liberarLeituraV2 = new CountDownLatch(1);
+        when(repoMock.findVersaoAtiva(null, null)).thenAnswer(invocacao -> {
+            leituraV2Iniciada.countDown();
+            assertTrue(liberarLeituraV2.await(10, TimeUnit.SECONDS));
+            return Optional.of(new VersaoAtiva(11L, 2, conteudoV2));
+        }).thenReturn(Optional.of(new VersaoAtiva(10L, 1, conteudoV1)));
+        when(repoMock.findVersaoAtiva(10L, 1)).thenReturn(Optional.of(new VersaoAtiva(10L, 1, null)));
 
-        var entidadeV2 = mock(ConfigVersaoEntity.class);
-        when(entidadeV2.getId()).thenReturn(11L);
-        when(entidadeV2.getVersao()).thenReturn(2);
-        when(entidadeV2.getConteudo()).thenReturn(conteudoV2);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var leituraV2 = executor.submit(serviceUnit::ativaComoModelo);
+            assertTrue(leituraV2Iniciada.await(10, TimeUnit.SECONDS));
+            var modeloReativado = serviceUnit.ativaComoModelo().orElseThrow();
+            assertEquals(1, modeloReativado.mapeamentos().size());
 
-        when(repoMock.findVersaoAtiva())
-                .thenReturn(Optional.of(new ConfigVersaoRepository.VersaoAtiva(10L, 1)));
-        when(repoMock.findByAtivaTrue()).thenReturn(Optional.of(entidadeV1));
+            liberarLeituraV2.countDown();
+            assertEquals(8, leituraV2.get(10, TimeUnit.SECONDS).orElseThrow().mapeamentos().size());
+            assertSame(modeloReativado, serviceUnit.ativaComoModelo().orElseThrow());
+        } finally {
+            liberarLeituraV2.countDown();
+            executor.shutdownNow();
+        }
 
-        var m1 = serviceUnit.ativaComoModelo().orElseThrow();
-        var m2 = serviceUnit.ativaComoModelo().orElseThrow();
-        var m3 = serviceUnit.ativaComoModelo().orElseThrow();
-        assertSame(m1, m2);
-        assertSame(m1, m3);
-        verify(repoMock, times(3)).findVersaoAtiva();
-        verify(repoMock, times(1)).findByAtivaTrue();
         verify(parserSpy, times(1)).parse(conteudoV1);
-
-        // Troca dinâmica para versão 2 deve refletir imediatamente na chamada seguinte
-        when(repoMock.findVersaoAtiva())
-                .thenReturn(Optional.of(new ConfigVersaoRepository.VersaoAtiva(11L, 2)));
-        when(repoMock.findByAtivaTrue()).thenReturn(Optional.of(entidadeV2));
-
-        var m4 = serviceUnit.ativaComoModelo().orElseThrow();
-        var m5 = serviceUnit.ativaComoModelo().orElseThrow();
-        assertNotSame(m1, m4);
-        assertSame(m4, m5);
-        assertEquals(8, m4.mapeamentos().size());
-        verify(repoMock, times(5)).findVersaoAtiva();
-        verify(repoMock, times(2)).findByAtivaTrue();
         verify(parserSpy, times(1)).parse(conteudoV2);
     }
 }

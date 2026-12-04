@@ -96,7 +96,7 @@
         {
           "caminhoDestino": "code.coding[0].system",
           "tipoConversao": "CONSTANTE",
-          "parametroConversao": "https://clinica.example/codigos/exames",
+          "parametroConversao": "http://loinc.org",
           "obrigatorio": true
         }
       ]
@@ -411,13 +411,13 @@
         {
           "caminhoDestino": "code.coding[0].system",
           "tipoConversao": "CONSTANTE",
-          "parametroConversao": "https://clinica.example/codigos/laudos",
+          "parametroConversao": "http://loinc.org",
           "obrigatorio": true
         },
         {
           "caminhoDestino": "code.coding[0].code",
           "tipoConversao": "CONSTANTE",
-          "parametroConversao": "LAUDO-PADRAO-P3",
+          "parametroConversao": "11502-2",
           "obrigatorio": true
         }
       ]
@@ -494,7 +494,7 @@
         {
           "caminhoDestino": "code.coding[0].system",
           "tipoConversao": "CONSTANTE",
-          "parametroConversao": "https://clinica.example/codigos/exames",
+          "parametroConversao": "http://loinc.org",
           "obrigatorio": true
         }
       ]
@@ -533,8 +533,8 @@
         {
           "caminhoOrigem": "$.collection.collectedDateTime",
           "caminhoDestino": "amostra.dataHoraColeta",
-          "tipoConversao": "DIRETA",
-          "parametroConversao": null,
+          "tipoConversao": "TRANSFORMACAO",
+          "parametroConversao": "formatar_data(FHIR_DATE_TIME, uuuuMMdd HHmmss, zonaDestino=America/Fortaleza)",
           "obrigatorio": false
         }
       ],
@@ -576,14 +576,14 @@
         {
           "caminhoOrigem": "$.amostra.dataHoraColeta",
           "caminhoDestino": "collection.collectedDateTime",
-          "tipoConversao": "DIRETA",
-          "parametroConversao": null,
+          "tipoConversao": "TRANSFORMACAO",
+          "parametroConversao": "formatar_data(uuuuMMdd HHmmss, FHIR_DATE_TIME, America/Fortaleza)",
           "obrigatorio": false
         },
         {
           "caminhoDestino": "type.coding[0].system",
           "tipoConversao": "CONSTANTE",
-          "parametroConversao": "https://clinica.example/codigos/amostras",
+          "parametroConversao": "http://terminology.hl7.org/CodeSystem/v2-0487",
           "obrigatorio": true
         }
       ]
@@ -593,16 +593,20 @@
     {
       "nome": "codigos_exames",
       "equivalencia": {
-        "LAB-042": "EXAME-001",
-        "LAB-043": "EXAME-002"
+        "LAB-042": "2345-7",
+        "LAB-043": "2093-3"
       }
     },
     {
       "nome": "status_pedido",
       "equivalencia": {
+        "RASCUNHO": "draft",
         "SOLICITADO": "active",
+        "SUSPENSO": "on-hold",
         "CANCELADO": "revoked",
-        "CONCLUIDO": "completed"
+        "CONCLUIDO": "completed",
+        "CADASTRO_INDEVIDO": "entered-in-error",
+        "DESCONHECIDO": "unknown"
       }
     },
     {
@@ -618,35 +622,55 @@
       "nome": "funcoes_profissionais",
       "equivalencia": {
         "MEDICO": "doctor",
-        "ENFERMEIRO": "nurse"
+        "ENFERMEIRO": "nurse",
+        "FARMACEUTICO": "pharmacist"
       }
     },
     {
       "nome": "status_laudo",
       "equivalencia": {
+        "REGISTRADO": "registered",
+        "PARCIAL": "partial",
+        "PRELIMINAR": "preliminary",
         "CONCLUIDO": "final",
-        "EM_ANDAMENTO": "preliminary"
+        "ALTERADO": "amended",
+        "RETIFICADO": "corrected",
+        "COMPLEMENTADO": "appended",
+        "CANCELADO": "cancelled",
+        "CADASTRO_INDEVIDO": "entered-in-error",
+        "DESCONHECIDO": "unknown"
       }
     },
     {
       "nome": "status_resultado",
       "equivalencia": {
+        "REGISTRADO": "registered",
+        "PARCIAL": "preliminary",
         "LIBERADO": "final",
-        "PARCIAL": "preliminary"
+        "ALTERADO": "amended",
+        "RETIFICADO": "corrected",
+        "CANCELADO": "cancelled",
+        "CADASTRO_INDEVIDO": "entered-in-error",
+        "DESCONHECIDO": "unknown"
       }
     },
     {
       "nome": "status_amostra",
       "equivalencia": {
         "DISPONIVEL": "available",
-        "INDISPONIVEL": "unavailable"
+        "INDISPONIVEL": "unavailable",
+        "INADEQUADA": "unsatisfactory",
+        "CADASTRO_INDEVIDO": "entered-in-error"
       }
     },
     {
       "nome": "tipos_amostra",
       "equivalencia": {
-        "SORO": "serum",
-        "PLASMA": "plasma"
+        "SORO": "SER",
+        "PLASMA": "PLAS",
+        "SANGUE_TOTAL": "BLD",
+        "URINA": "UR",
+        "SALIVA": "SAL"
       }
     }
   ]

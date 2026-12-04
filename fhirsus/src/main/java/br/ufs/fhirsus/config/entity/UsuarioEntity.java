@@ -34,4 +34,8 @@ public class UsuarioEntity {
         this.papel = papel;
         this.ativo = ativo;
     }
+
+    public void desativar() {
+        ativo = false;
+    }
 }

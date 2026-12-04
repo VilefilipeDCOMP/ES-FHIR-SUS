@@ -124,7 +124,7 @@ export const MappingCanvas: React.FC<Props> = ({
     const janelaFhir = rolagemFhir.getBoundingClientRect();
 
     const novas: LinhaSvg[] = [];
-    for (const regra of regras) {
+    for (const [idx, regra] of regras.entries()) {
       if (regra.tipoConversao === 'CONSTANTE') continue;
 
       const chaveLegado =
@@ -154,7 +154,7 @@ export const MappingCanvas: React.FC<Props> = ({
       const yFhir = centroFhir - area.top;
 
       novas.push({
-        id: `${regra.caminhoOrigem}->${regra.caminhoDestino}`,
+        id: `${idx}:${regra.caminhoOrigem}->${regra.caminhoDestino}`,
         x1: 3,
         y1: fhirNoDestino ? yLegado : yFhir,
         x2: area.width - 3,
@@ -273,7 +273,7 @@ export const MappingCanvas: React.FC<Props> = ({
             </p>
           ) : (
             <div className="grid gap-2 xl:grid-cols-2">
-              {regras.map((regra) => {
+              {regras.map((regra, idx) => {
                 const origemTexto =
                   regra.tipoConversao === 'CONSTANTE'
                     ? `"${regra.parametroConversao}"`
@@ -286,7 +286,7 @@ export const MappingCanvas: React.FC<Props> = ({
                     : 'bg-emerald-50 text-emerald-800';
                 return (
                   <button
-                    key={`${regra.tipoConversao}:${origemTexto}->${regra.caminhoDestino}`}
+                    key={`${idx}:${regra.tipoConversao}:${origemTexto}->${regra.caminhoDestino}`}
                     type="button"
                     onClick={() => onSelecionarRegra(regra)}
                     className="group flex min-w-0 cursor-pointer items-start justify-between gap-2 rounded-[10px] border border-slate-200 bg-white p-3 text-left shadow-[0_1px_2px_#0f172a0a] hover:border-blue-300 hover:bg-slate-50"

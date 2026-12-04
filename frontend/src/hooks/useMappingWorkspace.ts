@@ -20,8 +20,13 @@ import {
   MAPEAMENTO_OBSERVATION_GUIA, OBSERVATION_FHIR_GUIA, OBSERVATION_LEGADO_GUIA,
 } from '../data/mappingGuideObservation';
 import { extrairCamposSimples } from '../utils/jsonIngest';
+import { AcessoNegadoError, NaoAutenticadoError } from '../services/authApi';
 import { SemConfigAtivaError, type MappingGateway } from '../services/mappingGateway';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
+import {
+  sintaxeJsonataValida,
+  validarParametroTransformacao,
+} from '../utils/validarMapeamentoPorSentido';
 import { caminhoLegadoDaRegra, ordenarRegrasPelosCampos, trocarPosicaoDosCampos } from '../utils/fieldOrder';
 import {
   analisarCaminhoDestino,
@@ -131,6 +136,29 @@ export function useMappingWorkspace(
             setSentidoAtual('FHIR_PARA_LEGADO');
           }
         }
+        if (err instanceof NaoAutenticadoError) {
+          return;
+        }
+        if (err instanceof AcessoNegadoError) {
+          setEstadoConexao('ERRO_CONSULTA');
+          setActiveConfig(CONFIG_VAZIA);
+          setDraftConfig(structuredClone(rascunhoPadrao));
+          setResultadoOperacao({
+            acao: 'VALIDAR',
+            sucesso: false,
+            timestamp: new Date().toISOString(),
+            mensagemResumo: 'Acesso negado pelo servidor ao consultar a configuração ativa.',
+            erros: [
+              {
+                local: 'Acesso negado (HTTP 403)',
+                motivo: err.message,
+                severidade: 'ERRO',
+              },
+            ],
+            avisos: [],
+          });
+          return;
+        }
         if (err instanceof SemConfigAtivaError) {
           setEstadoConexao('SEM_CONFIG_ATIVA');
           setActiveConfig(CONFIG_VAZIA);
@@ -164,11 +192,19 @@ export function useMappingWorkspace(
     };
   }, [gateway]);
 
+  const baselineConfig = useMemo(
+    () =>
+      estadoConexao === 'SINCRONIZADO'
+        ? activeConfig
+        : serializarConfigParaContrato(CONFIG_INICIAL_SINTETICA),
+    [activeConfig, estadoConexao]
+  );
+
   const isDirty = useMemo(
     () =>
-      JSON.stringify(serializarConfigParaContrato(activeConfig)) !==
+      JSON.stringify(serializarConfigParaContrato(baselineConfig)) !==
       JSON.stringify(serializarConfigParaContrato(draftConfig)),
-    [activeConfig, draftConfig]
+    [baselineConfig, draftConfig]
   );
 
   const registrarMoldeLegado = useCallback(
@@ -267,12 +303,12 @@ export function useMappingWorkspace(
 
   const confirmarTrocaDescartandoRascunho = useCallback(() => {
     if (!recursoPendenteTroca) return;
-    setDraftConfig(structuredClone(activeConfig));
+    setDraftConfig(structuredClone(baselineConfig));
     setOrdemLegadoPorContexto({});
     setRecursoAtual(recursoPendenteTroca);
     setRecursoPendenteTroca(null);
     setResultadoOperacao(null);
-  }, [activeConfig, recursoPendenteTroca]);
+  }, [baselineConfig, recursoPendenteTroca]);
 
   const cancelarTrocaRecurso = useCallback(() => {
     setRecursoPendenteTroca(null);
@@ -319,6 +355,58 @@ export function useMappingWorkspace(
         };
       }
 
+      if (regraNormalizada.tipoConversao === 'TRANSFORMACAO') {
+        const erroTransformacao = validarParametroTransformacao(regraNormalizada.parametroConversao);
+        if (erroTransformacao) {
+          return {
+            ok: false,
+            erro: erroTransformacao,
+          };
+        }
+      } else if (
+        regraNormalizada.tipoConversao === 'EXPRESSAO' &&
+        !sintaxeJsonataValida(regraNormalizada.parametroConversao)
+      ) {
+        return {
+          ok: false,
+          erro: 'Informe uma expressão JSONata válida para a regra EXPRESSAO.',
+        };
+      }
+
+      if (
+        regraNormalizada.condicaoObrigatoriedade &&
+        !sintaxeJsonataValida(regraNormalizada.condicaoObrigatoriedade)
+      ) {
+        return {
+          ok: false,
+          erro: 'Informe uma condição JSONata válida para condicaoObrigatoriedade.',
+        };
+      }
+
+      const tabelaNormalizada = params.tabela
+        ? { ...params.tabela, nome: params.tabela.nome.trim() }
+        : undefined;
+
+      if (tabelaNormalizada) {
+        if (!tabelaNormalizada.nome) {
+          return {
+            ok: false,
+            erro: 'Informe o nome da tabela de domínio.',
+          };
+        }
+        const dominioDuplicado = draftConfig.dominios.some(
+          (d) =>
+            d.nome === tabelaNormalizada.nome &&
+            d.nome !== params.nomeDominioAnterior
+        );
+        if (dominioDuplicado) {
+          return {
+            ok: false,
+            erro: `Já existe um domínio com o nome "${tabelaNormalizada.nome}".`,
+          };
+        }
+      }
+
       // valida conflitos de destino no sentido atual antes de comitar no rascunho
       const mapAtual = draftConfig.mapeamentos.find((m) => m.recurso === recursoAtual);
       const listaAtual =
@@ -352,6 +440,21 @@ export function useMappingWorkspace(
             erro: 'Regras do tipo CONSTANTE não possuem caminho de origem para gerar regra inversa automática.',
           };
         }
+        if (
+          regraNormalizada.tipoConversao === 'TRANSFORMACAO' ||
+          regraNormalizada.tipoConversao === 'EXPRESSAO'
+        ) {
+          return {
+            ok: false,
+            erro: `Regras do tipo ${regraNormalizada.tipoConversao} não permitem gerar regra inversa automática.`,
+          };
+        }
+        if (regraNormalizada.condicaoObrigatoriedade) {
+          return {
+            ok: false,
+            erro: 'Regras com condição de obrigatoriedade não permitem gerar regra inversa automática.',
+          };
+        }
         const destinoInverso = converterOrigemParaDestinoInverso(regraNormalizada.caminhoOrigem);
         if (!destinoInverso) {
           return {
@@ -359,12 +462,72 @@ export function useMappingWorkspace(
             erro: 'Não é possível inverter uma regra cuja origem é a raiz "$".',
           };
         }
-        if (params.tabela) {
-          const { tabelaInversa, colisoes } = criarTabelaInversa(params.tabela);
+
+        const origemInversa = converterDestinoParaOrigemInversa(regraNormalizada.caminhoDestino);
+        const regraOriginal = idxExistente >= 0 ? listaAtual[idxExistente] : undefined;
+        const origemInversaAnterior = regraOriginal
+          ? converterDestinoParaOrigemInversa(regraOriginal.caminhoDestino)
+          : undefined;
+        const destinoInversoAnterior =
+          regraOriginal && regraOriginal.tipoConversao !== 'CONSTANTE'
+            ? converterOrigemParaDestinoInverso(regraOriginal.caminhoOrigem)
+            : undefined;
+
+        const listaOposta =
+          sentidoAtual === 'LEGADO_PARA_FHIR'
+            ? (mapAtual?.toLegado ?? [])
+            : (mapAtual?.toFHIR ?? []);
+        const idxOpostoExistente = listaOposta.findIndex(
+          (r) => r.caminhoDestino === destinoInverso
+        );
+        const regraOpostaExistente =
+          idxOpostoExistente >= 0 ? listaOposta[idxOpostoExistente] : undefined;
+        const ehAtualizacaoReciproca =
+          regraOpostaExistente !== undefined &&
+          regraOpostaExistente.tipoConversao !== 'CONSTANTE' &&
+          (regraOpostaExistente.caminhoOrigem === origemInversa ||
+            (origemInversaAnterior !== undefined &&
+              destinoInversoAnterior === destinoInverso &&
+              regraOpostaExistente.caminhoOrigem === origemInversaAnterior));
+
+        const destinosOpostosSimulados = listaOposta.map((r) => r.caminhoDestino);
+        if (ehAtualizacaoReciproca) {
+          destinosOpostosSimulados[idxOpostoExistente] = destinoInverso;
+        } else {
+          destinosOpostosSimulados.push(destinoInverso);
+        }
+        const conflitosOpostos = validarDestinosDoSentido(destinosOpostosSimulados);
+        if (conflitosOpostos.size > 0) {
+          const primeiraMsg = conflitosOpostos.values().next().value as string;
+          return {
+            ok: false,
+            erro: `Inversão automática bloqueada no sentido oposto: ${primeiraMsg}`,
+          };
+        }
+
+        if (tabelaNormalizada) {
+          const { tabelaInversa, colisoes } = criarTabelaInversa(tabelaNormalizada);
           if (colisoes.length > 0) {
             return {
               ok: false,
               erro: `Inversão automática bloqueada: códigos de destino duplicados [${colisoes.join(', ')}] tornam o mapeamento inverso ambíguo.`,
+            };
+          }
+          const inversaPertenceAReciproca =
+            ehAtualizacaoReciproca &&
+            regraOpostaExistente.tipoConversao === 'DOMINIO' &&
+            regraOpostaExistente.parametroConversao === tabelaInversa.nome;
+          const inversaJaExiste =
+            !inversaPertenceAReciproca &&
+            draftConfig.dominios.some(
+              (d) =>
+                d.nome === tabelaInversa.nome &&
+                d.nome !== params.nomeDominioAnterior
+            );
+          if (inversaJaExiste) {
+            return {
+              ok: false,
+              erro: `Inversão automática bloqueada: já existe um domínio com o nome "${tabelaInversa.nome}".`,
             };
           }
           tabelaInversaGerada = tabelaInversa;
@@ -375,14 +538,14 @@ export function useMappingWorkspace(
         let next = structuredClone(prev);
 
         if (
-          params.tabela &&
+          tabelaNormalizada &&
           params.nomeDominioAnterior &&
-          params.nomeDominioAnterior !== params.tabela.nome
+          params.nomeDominioAnterior !== tabelaNormalizada.nome
         ) {
           next = renomearDominioNaConfig(
             next,
             params.nomeDominioAnterior,
-            params.tabela.nome
+            tabelaNormalizada.nome
           ).configAtualizada;
         }
 
@@ -416,7 +579,7 @@ export function useMappingWorkspace(
           }
         };
 
-        if (params.tabela) upsertDominio(params.tabela);
+        if (tabelaNormalizada) upsertDominio(tabelaNormalizada);
         upsertRegra(sentidoAtual, regraNormalizada, params.caminhoDestinoOriginal);
 
         if (params.aplicarInversa && regraNormalizada.tipoConversao !== 'CONSTANTE') {
@@ -457,7 +620,7 @@ export function useMappingWorkspace(
 
       return { ok: true };
     },
-    [camposLegadoAtuais, draftConfig.mapeamentos, ordemLegadoPorContexto, recursoAtual, sentidoAtual]
+    [camposLegadoAtuais, draftConfig.dominios, draftConfig.mapeamentos, ordemLegadoPorContexto, recursoAtual, sentidoAtual]
   );
 
   const removerConexao = useCallback(
@@ -514,10 +677,10 @@ export function useMappingWorkspace(
   );
 
   const descartarRascunho = useCallback(() => {
-    setDraftConfig(structuredClone(activeConfig));
+    setDraftConfig(structuredClone(baselineConfig));
     setOrdemLegadoPorContexto({});
     setResultadoOperacao(null);
-  }, [activeConfig]);
+  }, [baselineConfig]);
 
   const importarEAtivarConfiguracao = useCallback(
     async (configImportada: MapeamentoConfig) => {

@@ -197,10 +197,10 @@ class MotorConversaoTest {
     }
 
     @Test
-    void usaUmUnicoParDeDominioNosDoisSentidos() {
+    void usaUmUnicoParDeDominioNosDoisSentidosComEspacosNoNome() {
         // Arrange
-        var dominio = new DominioValores("exames", Map.of("lab100", "glicose01"));
-        var paraLegado = new RegraCampo("$.codigoFhir", "codigoExame", DOMINIO, "exames", true);
+        var dominio = new DominioValores(" exames\t", Map.of("lab100", "glicose01"));
+        var paraLegado = new RegraCampo("$.codigoFhir", "codigoExame", DOMINIO, "\texames ", true);
         var paraFhir = new RegraCampo("$.codigoExame", "codigoFhir", DOMINIO, "exames", true);
         var mapeamento = new Mapeamento("Observation", List.of(paraLegado), List.of(paraFhir));
         var configuracao = new MapeamentoConfig(List.of(mapeamento), List.of(dominio));
@@ -472,7 +472,7 @@ class MotorConversaoTest {
     }
 
     private MapeamentoConfig fixture() throws Exception {
-        try (InputStream arquivo = getClass().getResourceAsStream("/fixtures/mapeamento-mvp-sintetico.json")) {
+        try (InputStream arquivo = getClass().getResourceAsStream("/mapeamento-mvp-sintetico.json")) {
             assertNotNull(arquivo, "Fixture de mapeamento ausente.");
             return JSON.readValue(arquivo, MapeamentoConfig.class);
         }
