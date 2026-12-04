@@ -463,14 +463,39 @@ export function useMappingWorkspace(
           };
         }
 
+        const origemInversa = converterDestinoParaOrigemInversa(regraNormalizada.caminhoDestino);
+        const regraOriginal = idxExistente >= 0 ? listaAtual[idxExistente] : undefined;
+        const origemInversaAnterior = regraOriginal
+          ? converterDestinoParaOrigemInversa(regraOriginal.caminhoDestino)
+          : undefined;
+        const destinoInversoAnterior =
+          regraOriginal && regraOriginal.tipoConversao !== 'CONSTANTE'
+            ? converterOrigemParaDestinoInverso(regraOriginal.caminhoOrigem)
+            : undefined;
+
         const listaOposta =
           sentidoAtual === 'LEGADO_PARA_FHIR'
             ? (mapAtual?.toLegado ?? [])
             : (mapAtual?.toFHIR ?? []);
-        const destinosOpostosSimulados = [
-          ...listaOposta.map((r) => r.caminhoDestino),
-          destinoInverso,
-        ];
+        const idxOpostoExistente = listaOposta.findIndex(
+          (r) => r.caminhoDestino === destinoInverso
+        );
+        const regraOpostaExistente =
+          idxOpostoExistente >= 0 ? listaOposta[idxOpostoExistente] : undefined;
+        const ehAtualizacaoReciproca =
+          regraOpostaExistente !== undefined &&
+          regraOpostaExistente.tipoConversao !== 'CONSTANTE' &&
+          (regraOpostaExistente.caminhoOrigem === origemInversa ||
+            (origemInversaAnterior !== undefined &&
+              destinoInversoAnterior === destinoInverso &&
+              regraOpostaExistente.caminhoOrigem === origemInversaAnterior));
+
+        const destinosOpostosSimulados = listaOposta.map((r) => r.caminhoDestino);
+        if (ehAtualizacaoReciproca) {
+          destinosOpostosSimulados[idxOpostoExistente] = destinoInverso;
+        } else {
+          destinosOpostosSimulados.push(destinoInverso);
+        }
         const conflitosOpostos = validarDestinosDoSentido(destinosOpostosSimulados);
         if (conflitosOpostos.size > 0) {
           const primeiraMsg = conflitosOpostos.values().next().value as string;
@@ -488,11 +513,17 @@ export function useMappingWorkspace(
               erro: `Inversão automática bloqueada: códigos de destino duplicados [${colisoes.join(', ')}] tornam o mapeamento inverso ambíguo.`,
             };
           }
-          const inversaJaExiste = draftConfig.dominios.some(
-            (d) =>
-              d.nome === tabelaInversa.nome &&
-              d.nome !== params.nomeDominioAnterior
-          );
+          const inversaPertenceAReciproca =
+            ehAtualizacaoReciproca &&
+            regraOpostaExistente.tipoConversao === 'DOMINIO' &&
+            regraOpostaExistente.parametroConversao === tabelaInversa.nome;
+          const inversaJaExiste =
+            !inversaPertenceAReciproca &&
+            draftConfig.dominios.some(
+              (d) =>
+                d.nome === tabelaInversa.nome &&
+                d.nome !== params.nomeDominioAnterior
+            );
           if (inversaJaExiste) {
             return {
               ok: false,

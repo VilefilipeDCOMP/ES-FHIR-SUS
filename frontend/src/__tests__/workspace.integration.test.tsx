@@ -1161,10 +1161,12 @@ describe('Integração de Workspace (App.tsx)', () => {
 
   it('impede duplicação/sobrescrita de domínios e valida conflitos no sentido oposto ao aplicar inversa no RuleDrawer', async () => {
     render(<App />);
-    await screen.findByText(/3 conexões ativas/i);
+    await screen.findByText(/8 conexões ativas/i);
 
     // 1) Renomear domínio existente para nome já existente no RuleDrawer deve acusar erro sem duplicar
-    fireEvent.click(screen.getByRole('button', { name: /Traduzir código por tabela.*codigoExame/i }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Traduzir código por tabela.*code\.coding\[0\]\.code/i })
+    );
     const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
     fireEvent.change(drawer.getByLabelText('Nome da tabela'), {
       target: { value: 'status_laudo' },
@@ -1201,7 +1203,7 @@ describe('Integração de Workspace (App.tsx)', () => {
       screen.queryByRole('complementary', { name: 'Regras de transformação' })
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*numeroPedido/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*intent/i }));
     const drawerInverso = within(
       screen.getByRole('complementary', { name: 'Regras de transformação' })
     );
@@ -1227,7 +1229,7 @@ describe('Integração de Workspace (App.tsx)', () => {
       target: { value: 'Observation' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
-    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.value/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
     const drawerObs = within(
       screen.getByRole('complementary', { name: 'Regras de transformação' })
     );
@@ -1246,6 +1248,80 @@ describe('Integração de Workspace (App.tsx)', () => {
     const configPreview = JSON.parse(screen.getByText(/"mapeamentos":/).textContent!) as MapeamentoConfig;
     const dominiosStatusLaudo = configPreview.dominios.filter((d) => d.nome === 'status_laudo');
     expect(dominiosStatusLaudo).toHaveLength(1);
-    expect(dominiosStatusLaudo[0]?.equivalencia).toEqual({ CONCLUIDO: 'final' });
+    expect(dominiosStatusLaudo[0]?.equivalencia).toEqual(
+      CONFIG_INICIAL_SINTETICA.dominios.find((d) => d.nome === 'status_laudo')?.equivalencia
+    );
+  });
+
+  it('permite atualizar regra recíproca existente ao reaplicar inversa automaticamente no RuleDrawer', async () => {
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+
+    // Seleciona Observation (Legado -> FHIR), onde valueQuantity.unit <-> unidade já são recíprocas
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
+    const drawerDireta = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.click(drawerDireta.getByLabelText('Campo obrigatório na conversão'));
+    fireEvent.click(drawerDireta.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerDireta.getByRole('button', { name: 'Aplicar regra' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+
+    // Converte para DOMINIO com inversa e depois reabre e atualiza mantendo aplicarInversa
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*valueQuantity\.unit/i }));
+    const drawerDominio1 = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.click(drawerDominio1.getByRole('radio', { name: /Traduzir código por tabela/i }));
+    fireEvent.change(drawerDominio1.getByLabelText('Nome da tabela'), {
+      target: { value: 'tab_unidade_p2' },
+    });
+    fireEvent.change(drawerDominio1.getByLabelText('Valor origem linha 1'), {
+      target: { value: 'MG' },
+    });
+    fireEvent.change(drawerDominio1.getByLabelText('Código destino linha 1'), {
+      target: { value: 'mg/dL' },
+    });
+    fireEvent.click(drawerDominio1.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerDominio1.getByRole('button', { name: 'Aplicar regra' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Traduzir código por tabela.*valueQuantity\.unit/i })
+    );
+    const drawerDominio2 = within(
+      screen.getByRole('complementary', { name: 'Regras de transformação' })
+    );
+    fireEvent.change(drawerDominio2.getByLabelText('Código destino linha 1'), {
+      target: { value: 'mg/dl' },
+    });
+    fireEvent.click(drawerDominio2.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerDominio2.getByRole('button', { name: 'Aplicar regra' }));
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const configPreview = JSON.parse(screen.getByText(/"mapeamentos":/).textContent!) as MapeamentoConfig;
+    const obsMap = configPreview.mapeamentos.find((m) => m.recurso === 'Observation');
+    const regrasUnidade = obsMap?.toLegado.filter((r) => r.caminhoDestino === 'unidade') ?? [];
+    expect(regrasUnidade).toHaveLength(1);
+    expect(regrasUnidade[0]).toMatchObject({
+      tipoConversao: 'DOMINIO',
+      caminhoOrigem: '$.valueQuantity.unit',
+      caminhoDestino: 'unidade',
+      parametroConversao: 'tab_unidade_p2_inverso',
+      obrigatorio: true,
+    });
+    expect(
+      configPreview.dominios.find((d) => d.nome === 'tab_unidade_p2_inverso')?.equivalencia
+    ).toEqual({ 'mg/dl': 'MG' });
   });
 });

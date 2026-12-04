@@ -524,19 +524,19 @@ describe('6. Tabelas de domínio: duplicidade, renomeação compartilhada e inve
     const { configAtualizada: confDup, regrasAtualizadas: qtdDup, erro: erroDup } =
       renomearDominioNaConfig(
         CONFIG_INICIAL_SINTETICA,
-        'exames_clinica_para_lab',
+        'codigos_exames',
         'status_laudo'
       );
 
     expect(erroDup).toMatch(/Já existe um domínio com o nome "status_laudo"/i);
     expect(qtdDup).toBe(0);
     expect(confDup.dominios.filter((d) => d.nome === 'status_laudo')).toHaveLength(1);
-    expect(confDup.dominios.some((d) => d.nome === 'exames_clinica_para_lab')).toBe(true);
-    expect(listarReferenciasDominio(confDup, 'exames_clinica_para_lab')).toHaveLength(2);
+    expect(confDup.dominios.some((d) => d.nome === 'codigos_exames')).toBe(true);
+    expect(listarReferenciasDominio(confDup, 'codigos_exames')).toHaveLength(4);
 
     const { regrasAtualizadas: qtdVazio, erro: erroVazio } = renomearDominioNaConfig(
       CONFIG_INICIAL_SINTETICA,
-      'exames_clinica_para_lab',
+      'codigos_exames',
       '   '
     );
     expect(erroVazio).toMatch(/não pode ser vazio/i);
