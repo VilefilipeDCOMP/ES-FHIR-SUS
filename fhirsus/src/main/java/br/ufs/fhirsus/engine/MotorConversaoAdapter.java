@@ -1,17 +1,20 @@
 package br.ufs.fhirsus.engine;
 
+import br.ufs.fhirsus.config.domain.ConfigInvalidaException;
+import br.ufs.fhirsus.config.domain.ConfigSintaxeException;
 import br.ufs.fhirsus.config.service.ConfigService;
 import br.ufs.fhirsus.exception.ConfiguracaoConversaoIndisponivelException;
 import br.ufs.fhirsus.map.MapeamentoConfig;
 import br.ufs.fhirsus.map.MotorConversao;
 import br.ufs.fhirsus.map.SentidoConversao;
 import br.ufs.fhirsus.validator.ServiceRequestValidator;
+import jakarta.persistence.PersistenceException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Primary;
-import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -130,8 +133,12 @@ public class MotorConversaoAdapter implements ConversionEngine {
         try {
             return configService.ativaComoModelo()
                     .orElseThrow(ConfiguracaoConversaoIndisponivelException::semConfiguracaoAtiva);
-        } catch (DataAccessResourceFailureException | TransientDataAccessResourceException falha) {
+        } catch (DataAccessException | TransactionException | PersistenceException falha) {
+            log.warn("[MOTOR ADAPTER] Falha ao consultar configuração ativa ({}).", falha.getClass().getSimpleName());
             throw ConfiguracaoConversaoIndisponivelException.bancoIndisponivel(falha);
+        } catch (ConfigSintaxeException | ConfigInvalidaException falha) {
+            log.error("[MOTOR ADAPTER] Configuração ativa inválida ou corrompida ({}).", falha.getClass().getSimpleName());
+            throw ConfiguracaoConversaoIndisponivelException.configuracaoAtivaInvalida(falha);
         }
     }
 }
