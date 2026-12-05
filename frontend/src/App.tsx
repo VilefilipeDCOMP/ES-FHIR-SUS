@@ -233,7 +233,12 @@ function AuthenticatedWorkspace({
             </button>
             <button
               type="button"
-              disabled={ws.carregando}
+              disabled={ws.carregando || ws.editorDesatualizado}
+              title={
+                ws.editorDesatualizado
+                  ? 'Editor desatualizado em relação ao servidor. Recarregue a configuração ativa antes de salvar.'
+                  : undefined
+              }
               onClick={ws.salvarMapeamento}
               className="mapping-button mapping-button-primary"
             >
@@ -312,6 +317,24 @@ function AuthenticatedWorkspace({
             )}
           </div>
         </div>
+        {ws.editorDesatualizado && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 sm:text-sm"
+          >
+            <span>
+              <strong>Editor desatualizado:</strong> a configuração ativa foi alterada no servidor. Recarregue antes de salvar ou ativar uma nova configuração.
+            </span>
+            <button
+              type="button"
+              disabled={ws.carregando}
+              onClick={ws.recarregarConfiguracaoAtiva}
+              className="mapping-button border-amber-400 bg-white text-amber-950 hover:bg-amber-100"
+            >
+              Recarregar do servidor
+            </button>
+          </div>
+        )}
       </header>
 
       <nav ref={secoesRef} aria-label="Seções do mapeamento" className="flex flex-wrap gap-x-2 border-b border-slate-200 text-sm font-semibold sm:gap-x-4">
@@ -388,6 +411,7 @@ function AuthenticatedWorkspace({
         <JsonPreviewTab
           config={ws.draftConfig}
           catalogoFhir={FHIR_CATALOG}
+          desabilitarAtivacao={ws.carregando || ws.editorDesatualizado}
           onImportarEAtivar={ws.importarEAtivarConfiguracao}
           onCarregarNoRascunho={ws.carregarImportadaNoRascunho}
           onImportarErro={ws.registrarErroImportacao}

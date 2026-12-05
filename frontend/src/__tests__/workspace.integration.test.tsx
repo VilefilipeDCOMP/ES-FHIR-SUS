@@ -1765,4 +1765,153 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.queryByRole('button', { name: /CLINICA_ATUALIZADA_EM_VOO/i })).not.toBeInTheDocument();
     expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
   });
+
+  it('bloqueia salvamento e ativação quando GET /api/config/ativa falha após reativação e reabilita após Recarregar do servidor', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-conf01' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            versao: 1,
+            ativa: true,
+            validada: true,
+            criadoEm: '2026-12-01T10:00:00',
+            criadoPor: 'editor',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const alertaPersistente = await screen.findByRole('alert');
+    expect(alertaPersistente).toHaveTextContent(/Editor desatualizado/i);
+    const botaoRecarregar = within(alertaPersistente).getByRole('button', {
+      name: 'Recarregar do servidor',
+    });
+    expect(botaoRecarregar).toBeEnabled();
+
+    const botaoSalvar = screen.getByRole('button', { name: 'Salvar mapeamento' });
+    expect(botaoSalvar).toBeDisabled();
+    expect(botaoSalvar).toHaveAttribute('title', expect.stringMatching(/Editor desatualizado/i));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const botaoImportarEAtivar = screen.getByRole('button', { name: 'Importar e Ativar (UC-04)' });
+    expect(botaoImportarEAtivar).toBeDisabled();
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valida: true,
+          erros: [],
+          avisos: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    await screen.findByText('Configuração validada com sucesso pelo servidor.');
+    expect(screen.getByRole('alert')).toHaveTextContent(/Editor desatualizado/i);
+    expect(screen.getByRole('button', { name: 'Recarregar do servidor' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Salvar mapeamento' })).toBeDisabled();
+
+    const chamadasPostConfig = fetchSpy.mock.calls.filter(
+      ([url, init]) => url === '/api/config' && (init?.method ?? 'GET') === 'POST'
+    );
+    expect(chamadasPostConfig).toHaveLength(0);
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          versao: 1,
+          conteudo: JSON.stringify(MAPEAMENTO_BASICO_TESTE),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Recarregar do servidor' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Salvar mapeamento' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Importar e Ativar (UC-04)' })).toBeEnabled();
+    expect(await screen.findByText('Configuração ativa recarregada do servidor.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+    expect(await screen.findByText(/0 conexões ativas/i)).toBeInTheDocument();
+  });
+
+  it('recusa enviar POST /api/config via guarda defensiva de salvarMapeamento e importarEAtivarConfiguracao quando editorDesatualizado é true', async () => {
+    const gatewayCustom = {
+      ...criarMockMappingApi(CONFIG_INICIAL_SINTETICA),
+      modoMock: false,
+      buscarConfiguracaoAtiva: vi
+        .fn()
+        .mockResolvedValueOnce(CONFIG_INICIAL_SINTETICA)
+        .mockRejectedValueOnce(new Error('Falha de rede na recarga')),
+      reativarVersao: vi.fn().mockResolvedValue({
+        acao: 'REATIVAR' as const,
+        sucesso: true,
+        timestamp: '2026-12-04T21:50:00',
+        mensagemResumo: 'Versão 1 reativada.',
+        erros: [],
+        avisos: [],
+        versaoReativada: {
+          versao: 1,
+          ativa: true,
+          validada: true,
+          criadoEm: '2026-12-01T10:00:00',
+          criadoPor: 'editor',
+        },
+      }),
+      salvarConfiguracao: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useMappingWorkspace(gatewayCustom, FHIR_CATALOG));
+    await waitFor(() => {
+      expect(result.current.estadoConexao).toBe('SINCRONIZADO');
+    });
+
+    await act(async () => {
+      await result.current.reativarVersao(1);
+    });
+    expect(result.current.editorDesatualizado).toBe(true);
+
+    await act(async () => {
+      await result.current.salvarMapeamento();
+    });
+    expect(gatewayCustom.salvarConfiguracao).not.toHaveBeenCalled();
+    expect(result.current.resultadoOperacao?.sucesso).toBe(false);
+
+    await act(async () => {
+      await result.current.importarEAtivarConfiguracao(MAPEAMENTO_BASICO_TESTE);
+    });
+    expect(gatewayCustom.salvarConfiguracao).not.toHaveBeenCalled();
+    expect(result.current.resultadoOperacao?.sucesso).toBe(false);
+  });
 });

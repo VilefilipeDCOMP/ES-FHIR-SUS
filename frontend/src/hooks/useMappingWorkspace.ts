@@ -83,6 +83,7 @@ export function useMappingWorkspace(
   const [activeConfig, setActiveConfig] = useState<MapeamentoConfig>(CONFIG_VAZIA);
   const [draftConfig, setDraftConfig] = useState<MapeamentoConfig>(CONFIG_VAZIA);
   const [estadoConexao, setEstadoConexao] = useState<EstadoConexaoApi>('SINCRONIZADO');
+  const [editorDesatualizado, setEditorDesatualizado] = useState(false);
 
   const [recursoAtual, setRecursoAtual] = useState<RecursoFhir>('ServiceRequest');
   const [sentidoAtual, setSentidoAtual] = useState<SentidoTipo>('LEGADO_PARA_FHIR');
@@ -137,6 +138,7 @@ export function useMappingWorkspace(
         setActiveConfig(structuredClone(canonica));
         setDraftConfig(structuredClone(canonica));
         setEstadoConexao('SINCRONIZADO');
+        setEditorDesatualizado(false);
         const primeiroRecurso = canonica.mapeamentos[0];
         if (primeiroRecurso) {
           setRecursoAtual(primeiroRecurso.recurso);
@@ -703,6 +705,26 @@ export function useMappingWorkspace(
 
   const importarEAtivarConfiguracao = useCallback(
     async (configImportada: MapeamentoConfig) => {
+      if (editorDesatualizado) {
+        setResultadoOperacao({
+          acao: 'IMPORTAR',
+          sucesso: false,
+          timestamp: new Date().toISOString(),
+          mensagemResumo:
+            'Importação e ativação bloqueadas porque o editor está desatualizado em relação ao servidor.',
+          erros: [
+            {
+              local: 'Editor desatualizado',
+              motivo:
+                'Recarregue a configuração ativa do servidor antes de importar e ativar uma nova configuração.',
+              severidade: 'ERRO',
+            },
+          ],
+          avisos: [],
+        });
+        return;
+      }
+
       const validacao = validarConfiguracaoDesconhecida(configImportada, catalogoFhir);
       if (!validacao.ok || !validacao.config) {
         setResultadoOperacao({
@@ -753,7 +775,7 @@ export function useMappingWorkspace(
         setCarregando(false);
       }
     },
-    [catalogoFhir, gateway]
+    [catalogoFhir, editorDesatualizado, gateway]
   );
 
   const carregarImportadaNoRascunho = useCallback(
@@ -949,6 +971,26 @@ export function useMappingWorkspace(
   }, [chaveContexto, draftConfig, exemploTesteAtual, gateway, recursoAtual, sentidoAtual]);
 
   const salvarMapeamento = useCallback(async () => {
+    if (editorDesatualizado) {
+      setResultadoOperacao({
+        acao: 'SALVAR',
+        sucesso: false,
+        timestamp: new Date().toISOString(),
+        mensagemResumo:
+          'Salvamento bloqueado porque o editor está desatualizado em relação ao servidor.',
+        erros: [
+          {
+            local: 'Editor desatualizado',
+            motivo:
+              'Recarregue a configuração ativa do servidor antes de salvar para não sobrescrever a versão reativada.',
+            severidade: 'ERRO',
+          },
+        ],
+        avisos: [],
+      });
+      return;
+    }
+
     setCarregando(true);
     try {
       const canonica = serializarConfigParaContrato(draftConfig);
@@ -999,7 +1041,7 @@ export function useMappingWorkspace(
     } finally {
       setCarregando(false);
     }
-  }, [catalogoFhir, draftConfig, gateway]);
+  }, [catalogoFhir, draftConfig, editorDesatualizado, gateway]);
 
   const podeReativarVersao = !gateway.modoMock && estadoConexao !== 'ERRO_CONSULTA';
 
@@ -1080,6 +1122,7 @@ export function useMappingWorkspace(
           setDraftConfig(structuredClone(ativaAtualizada));
           setOrdemLegadoPorContexto({});
           setEstadoConexao('SINCRONIZADO');
+          setEditorDesatualizado(false);
           setResultadoOperacao({
             ...res,
             mensagemResumo: `Versão ${numeroVersao} reativada e configuração ativa recarregada.`,
@@ -1088,6 +1131,7 @@ export function useMappingWorkspace(
           if (errReload instanceof NaoAutenticadoError) {
             return;
           }
+          setEditorDesatualizado(true);
           setResultadoOperacao({
             acao: 'REATIVAR',
             sucesso: false,
@@ -1139,10 +1183,61 @@ export function useMappingWorkspace(
     [estadoConexao, gateway]
   );
 
+  const recarregarConfiguracaoAtiva = useCallback(async () => {
+    setCarregando(true);
+    try {
+      const ativaAtualizada = serializarConfigParaContrato(
+        await gateway.buscarConfiguracaoAtiva()
+      );
+      setActiveConfig(structuredClone(ativaAtualizada));
+      setDraftConfig(structuredClone(ativaAtualizada));
+      setOrdemLegadoPorContexto({});
+      setEstadoConexao('SINCRONIZADO');
+      setEditorDesatualizado(false);
+      setResultadoOperacao({
+        acao: 'REATIVAR',
+        sucesso: true,
+        timestamp: new Date().toISOString(),
+        mensagemResumo: 'Configuração ativa recarregada do servidor.',
+        erros: [],
+        avisos: [],
+      });
+    } catch (err: unknown) {
+      if (err instanceof NaoAutenticadoError) {
+        return;
+      }
+      const motivo =
+        err instanceof SemConfigAtivaError
+          ? 'Nenhuma configuração ativa foi encontrada no servidor.'
+          : err instanceof AcessoNegadoError
+          ? err.message
+          : err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível recarregar a configuração ativa do servidor.';
+      setResultadoOperacao({
+        acao: 'REATIVAR',
+        sucesso: false,
+        timestamp: new Date().toISOString(),
+        mensagemResumo: 'Falha ao recarregar a configuração ativa do servidor.',
+        erros: [
+          {
+            local: 'Recarga da configuração ativa (/api/config/ativa)',
+            motivo,
+            severidade: 'ERRO',
+          },
+        ],
+        avisos: [],
+      });
+    } finally {
+      setCarregando(false);
+    }
+  }, [gateway]);
+
   return {
     activeConfig,
     draftConfig,
     estadoConexao,
+    editorDesatualizado,
     recursoAtual,
     sentidoAtual,
     selecionarSentido,
@@ -1178,5 +1273,6 @@ export function useMappingWorkspace(
     salvarMapeamento,
     podeReativarVersao,
     reativarVersao,
+    recarregarConfiguracaoAtiva,
   };
 }

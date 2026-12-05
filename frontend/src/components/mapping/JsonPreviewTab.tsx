@@ -9,6 +9,7 @@ import { serializarConfigParaContrato } from '../../utils/mappingValidation';
 interface Props {
   config: MapeamentoConfig;
   catalogoFhir: CatalogoFhir;
+  desabilitarAtivacao?: boolean;
   onImportarEAtivar: (config: MapeamentoConfig) => Promise<void>;
   onCarregarNoRascunho: (config: MapeamentoConfig, avisos: ErroValidacao[]) => void;
   onImportarErro: (erros: ErroValidacao[], avisos: ErroValidacao[]) => void;
@@ -17,6 +18,7 @@ interface Props {
 export const JsonPreviewTab: React.FC<Props> = ({
   config,
   catalogoFhir,
+  desabilitarAtivacao = false,
   onImportarEAtivar,
   onCarregarNoRascunho,
   onImportarErro,
@@ -74,8 +76,14 @@ export const JsonPreviewTab: React.FC<Props> = ({
           />
           <button
             type="button"
+            disabled={desabilitarAtivacao}
+            title={
+              desabilitarAtivacao
+                ? 'Recarregue a configuração ativa do servidor antes de importar e ativar.'
+                : undefined
+            }
             onClick={() => abrirSeletor('ATIVAR')}
-            className="text-xs px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
+            className="text-xs px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Importar e Ativar (UC-04)
           </button>
