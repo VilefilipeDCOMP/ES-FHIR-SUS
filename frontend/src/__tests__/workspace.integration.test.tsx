@@ -2027,4 +2027,57 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.getByRole('button', { name: /CLINICA_REATIVADA_SERVIDOR/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /CLINICA_DEMO/i })).not.toBeInTheDocument();
   });
+
+  it('permite Validar, Salvar e Importar e Ativar com variantes Observation.value[x] mutuamente exclusivas', async () => {
+    const mock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const { result } = renderHook(() => useMappingWorkspace(mock, FHIR_CATALOG));
+    await waitFor(() => expect(result.current.carregando).toBe(false));
+
+    const configMutuamenteExclusiva = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const observation = configMutuamenteExclusiva.mapeamentos.find(
+      ({ recurso }) => recurso === 'Observation'
+    )!;
+    observation.toFHIR = observation.toFHIR.filter(
+      (regra) => !regra.caminhoDestino.startsWith('valueQuantity.')
+    );
+    observation.toFHIR.push(
+      {
+        caminhoDestino: 'valueQuantity.value',
+        tipoConversao: 'EXPRESSAO',
+        caminhoOrigem: '$.resultadoNumerico',
+        parametroConversao: '$exists(resultadoNumerico) ? $number(resultadoNumerico) : null',
+        obrigatorio: true,
+        condicaoObrigatoriedade: '$exists(resultadoNumerico)',
+      },
+      {
+        caminhoDestino: 'valueString',
+        tipoConversao: 'DIRETA',
+        caminhoOrigem: '$.resultadoTexto',
+        parametroConversao: null,
+        obrigatorio: true,
+        condicaoObrigatoriedade: '$exists(resultadoTexto)',
+      }
+    );
+
+    await act(async () => {
+      await result.current.importarEAtivarConfiguracao(configMutuamenteExclusiva);
+    });
+    expect(result.current.resultadoOperacao?.acao).toBe('IMPORTAR');
+    expect(result.current.resultadoOperacao?.sucesso).toBe(true);
+    expect(result.current.resultadoOperacao?.erros).toEqual([]);
+
+    await act(async () => {
+      await result.current.validarMapeamento();
+    });
+    expect(result.current.resultadoOperacao?.acao).toBe('VALIDAR');
+    expect(result.current.resultadoOperacao?.sucesso).toBe(true);
+    expect(result.current.resultadoOperacao?.erros).toEqual([]);
+
+    await act(async () => {
+      await result.current.salvarMapeamento();
+    });
+    expect(result.current.resultadoOperacao?.acao).toBe('SALVAR');
+    expect(result.current.resultadoOperacao?.sucesso).toBe(true);
+    expect(result.current.resultadoOperacao?.erros).toEqual([]);
+  });
 });

@@ -221,7 +221,7 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
   it.each([
     'valueString', 'valueBoolean', 'valueInteger', 'valueCodeableConcept.text',
     'valueCodeableConcept.coding[0].code', 'valueCodeableConcept.coding[0]',
-  ])('aceita %s para o resultado e detecta outra variante simultânea', (caminhoDestino) => {
+  ])('aceita %s para o resultado e emite apenas aviso não bloqueante quando combinada com variante opcional', (caminhoDestino) => {
     const config = structuredClone(CONFIG_INICIAL_SINTETICA);
     const observation = config.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
     observation.toFHIR = observation.toFHIR.filter((regra) => !regra.caminhoDestino.startsWith('valueQuantity.'));
@@ -240,7 +240,98 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
       parametroConversao: null,
       obrigatorio: false,
     });
-    expect(coletarErrosSaidaFhirConfig(config)).toEqual([
+    expect(coletarErrosSaidaFhirConfig(config)).toEqual([]);
+    const resumo = avaliarPendenciasRecurso(config, 'Observation', 'LEGADO_PARA_FHIR');
+    expect(resumo.pendentes).toEqual([]);
+    expect(resumo.errosUx).toEqual([]);
+    expect(resumo.avisosUx).toEqual([
+      expect.objectContaining({
+        motivo: expect.stringContaining('Observation.value[x] permite apenas uma variante'),
+        severidade: 'AVISO',
+      }),
+    ]);
+  });
+
+  it('não bloqueia valueQuantity.value e valueString mutuamente exclusivos com condição ou expressão JSONata', () => {
+    const config = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const observation = config.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
+    observation.toFHIR = observation.toFHIR.filter((regra) => !regra.caminhoDestino.startsWith('valueQuantity.'));
+    observation.toFHIR.push(
+      {
+        caminhoDestino: 'valueQuantity.value',
+        tipoConversao: 'EXPRESSAO',
+        caminhoOrigem: '$.resultadoNumerico',
+        parametroConversao: '$exists(resultadoNumerico) ? $number(resultadoNumerico) : null',
+        obrigatorio: true,
+        condicaoObrigatoriedade: '$exists(resultadoNumerico)',
+      },
+      {
+        caminhoDestino: 'valueString',
+        tipoConversao: 'DIRETA',
+        caminhoOrigem: '$.resultadoTexto',
+        parametroConversao: null,
+        obrigatorio: true,
+        condicaoObrigatoriedade: '$exists(resultadoTexto)',
+      }
+    );
+
+    expect(coletarErrosSaidaFhirConfig(config)).toEqual([]);
+    const resumo = avaliarPendenciasRecurso(config, 'Observation', 'LEGADO_PARA_FHIR');
+    expect(resumo.pendentes).toEqual([]);
+    expect(resumo.errosUx).toEqual([]);
+    expect(resumo.avisosUx).toEqual([
+      expect.objectContaining({
+        motivo: expect.stringContaining('Observation.value[x] permite apenas uma variante'),
+        severidade: 'AVISO',
+      }),
+    ]);
+  });
+
+  it('bloqueia quando múltiplas variantes Observation.value[x] são sempre populadas simultaneamente', () => {
+    const configUnconditional = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const obsUnconditional = configUnconditional.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
+    obsUnconditional.toFHIR = obsUnconditional.toFHIR.filter((regra) => !regra.caminhoDestino.startsWith('valueQuantity.'));
+    obsUnconditional.toFHIR.push(
+      {
+        caminhoDestino: 'valueQuantity.value',
+        tipoConversao: 'DIRETA',
+        caminhoOrigem: '$.valorNumerico',
+        parametroConversao: null,
+        obrigatorio: true,
+      },
+      {
+        caminhoDestino: 'valueString',
+        tipoConversao: 'DIRETA',
+        caminhoOrigem: '$.resultadoTexto',
+        parametroConversao: null,
+        obrigatorio: true,
+      }
+    );
+    expect(coletarErrosSaidaFhirConfig(configUnconditional)).toEqual([
+      expect.objectContaining({
+        motivo: expect.stringContaining('Observation.value[x] permite apenas uma variante'),
+        severidade: 'ERRO',
+      }),
+    ]);
+
+    const configConstantes = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const obsConstantes = configConstantes.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
+    obsConstantes.toFHIR = obsConstantes.toFHIR.filter((regra) => !regra.caminhoDestino.startsWith('valueQuantity.'));
+    obsConstantes.toFHIR.push(
+      {
+        caminhoDestino: 'valueQuantity.unit',
+        tipoConversao: 'CONSTANTE',
+        parametroConversao: 'mg/dL',
+        obrigatorio: false,
+      },
+      {
+        caminhoDestino: 'valueString',
+        tipoConversao: 'CONSTANTE',
+        parametroConversao: 'positivo',
+        obrigatorio: true,
+      }
+    );
+    expect(coletarErrosSaidaFhirConfig(configConstantes)).toEqual([
       expect.objectContaining({
         motivo: expect.stringContaining('Observation.value[x] permite apenas uma variante'),
         severidade: 'ERRO',

@@ -566,6 +566,32 @@ export function avaliarPendenciasRecurso(
   sentido: SentidoTipo,
   catalogo: CatalogoFhir = FHIR_CATALOG
 ): ResumoObrigatorios {
+  const {
+    mapeados,
+    total,
+    pendentes,
+    errosUx,
+    avisosUx,
+  } = avaliarPendenciasRecursoDetalhado(config, recurso, sentido, catalogo);
+  return { mapeados, total, pendentes, errosUx, avisosUx };
+}
+
+function regraSemprePopulaDestino(regra: RegraCampo): boolean {
+  if (regra.tipoConversao === 'CONSTANTE') {
+    return true;
+  }
+  const temCondicao =
+    typeof regra.condicaoObrigatoriedade === 'string' &&
+    regra.condicaoObrigatoriedade.trim() !== '';
+  return regra.obrigatorio === true && !temCondicao;
+}
+
+function avaliarPendenciasRecursoDetalhado(
+  config: MapeamentoConfig,
+  recurso: RecursoFhir,
+  sentido: SentidoTipo,
+  catalogo: CatalogoFhir = FHIR_CATALOG
+): ResumoObrigatorios & { avisosBloqueantesUx: ErroValidacao[] } {
   const idxMap = config.mapeamentos.findIndex((m) => m.recurso === recurso);
   const listaNome = sentido === 'LEGADO_PARA_FHIR' ? 'toFHIR' : 'toLegado';
   const prefixoLocal = idxMap >= 0 ? `mapeamentos[${idxMap}].${listaNome}` : `${recurso}.${listaNome}`;
@@ -573,7 +599,12 @@ export function avaliarPendenciasRecurso(
   const requisitos = sentido === 'LEGADO_PARA_FHIR' ? catalogo[recurso].requisitos : [];
   const errosUx: ErroValidacao[] = [];
   const avisosUx: ErroValidacao[] = [];
+  const avisosBloqueantesUx: ErroValidacao[] = [];
   const regrasInvalidas = new Set<number>();
+  const registrarAvisoBloqueante = (aviso: ErroValidacao): void => {
+    avisosUx.push(aviso);
+    avisosBloqueantesUx.push(aviso);
+  };
 
   regras.forEach((regra, idx) => {
     const localRegra = `${prefixoLocal}[${idx}]`;
@@ -700,7 +731,7 @@ export function avaliarPendenciasRecurso(
       if (problemasR4.length > 0) {
         regrasInvalidas.add(idx);
         for (const motivo of problemasR4) {
-          avisosUx.push({
+          registrarAvisoBloqueante({
             local: `${localRegra}.parametroConversao`,
             motivo,
             severidade: 'AVISO',
@@ -740,18 +771,47 @@ export function avaliarPendenciasRecurso(
   if (sentido === 'LEGADO_PARA_FHIR' && recurso === 'Observation') {
     const variantes = regras.map(({ caminhoDestino }) => caminhoDestino.trim().split(/[.[]/, 1)[0] ?? '');
     const variantesUsadas = new Set(variantes.filter((variante) => VARIANTES_VALUE_X_OBSERVATION.has(variante)));
-    if (variantesUsadas.size > 1) {
-      const primeiraVariante = variantesUsadas.values().next().value;
-      const indiceConflito = variantes.findIndex((variante) =>
-        variantesUsadas.has(variante) && variante !== primeiraVariante
+    const variantesSemprePopuladas = new Set(
+      variantes.filter((variante, idx) => {
+        const regra = regras[idx];
+        return Boolean(
+          regra &&
+          VARIANTES_VALUE_X_OBSERVATION.has(variante) &&
+          regraSemprePopulaDestino(regra)
+        );
+      })
+    );
+
+    if (variantesSemprePopuladas.size > 1) {
+      const primeiraVariante = variantesSemprePopuladas.values().next().value;
+      const indiceConflito = variantes.findIndex(
+        (variante) => variantesSemprePopuladas.has(variante) && variante !== primeiraVariante
       );
       variantes.forEach((variante, idx) => {
-        if (variantesUsadas.has(variante)) regrasInvalidas.add(idx);
+        if (variantesSemprePopuladas.has(variante)) regrasInvalidas.add(idx);
       });
+      const caminhoDestino = regras[indiceConflito]?.caminhoDestino;
+      errosUx.push({
+        local: `${prefixoLocal}[${indiceConflito}].caminhoDestino`,
+        motivo: `Observation.value[x] permite apenas uma variante por recurso no FHIR R4 e há múltiplas variantes sempre preenchidas (${[...variantesSemprePopuladas].join(', ')}).`,
+        severidade: 'ERRO',
+        campoDestino: caminhoDestino,
+        alvo: {
+          recurso,
+          sentido,
+          indiceRegra: indiceConflito,
+          caminhoDestino,
+        },
+      });
+    } else if (variantesUsadas.size > 1) {
+      const primeiraVariante = variantesUsadas.values().next().value;
+      const indiceConflito = variantes.findIndex(
+        (variante) => variantesUsadas.has(variante) && variante !== primeiraVariante
+      );
       const caminhoDestino = regras[indiceConflito]?.caminhoDestino;
       avisosUx.push({
         local: `${prefixoLocal}[${indiceConflito}].caminhoDestino`,
-        motivo: `Observation.value[x] permite apenas uma variante por recurso no FHIR R4 (encontradas: ${[...variantesUsadas].join(', ')}).`,
+        motivo: `Observation.value[x] permite apenas uma variante por recurso no FHIR R4 (encontradas: ${[...variantesUsadas].join(', ')}). Garanta que as regras sejam mutuamente exclusivas em tempo de execução.`,
         severidade: 'AVISO',
         campoDestino: caminhoDestino,
         alvo: {
@@ -772,7 +832,7 @@ export function avaliarPendenciasRecurso(
 
     if (candidatas.length === 0) {
       pendentes.push(req);
-      avisosUx.push({
+      registrarAvisoBloqueante({
         local: req.caminhosAceitos.join(' ou '),
         motivo: `${req.rotulo}: campo obrigatório ainda não mapeado na coluna Recurso FHIR R4.`,
         severidade: 'AVISO',
@@ -790,7 +850,7 @@ export function avaliarPendenciasRecurso(
     const candidataOpcional = candidatasValidas[0];
     if (candidataOpcional) {
       const { regra, idx } = candidataOpcional;
-      avisosUx.push({
+      registrarAvisoBloqueante({
         local: `${prefixoLocal}[${idx}].obrigatorio`,
         motivo: `${req.rotulo}: campo obrigatório do catálogo está mapeado como opcional (marque "Campo obrigatório na conversão").`,
         severidade: 'AVISO',
@@ -806,6 +866,7 @@ export function avaliarPendenciasRecurso(
     pendentes,
     errosUx,
     avisosUx,
+    avisosBloqueantesUx,
   };
 }
 
@@ -825,7 +886,7 @@ export function coletarErrosSaidaFhirConfig(
 
   const erros: ErroValidacao[] = [];
   for (const recurso of recursosAlvo) {
-    const resumo = avaliarPendenciasRecurso(
+    const resumo = avaliarPendenciasRecursoDetalhado(
       config,
       recurso,
       'LEGADO_PARA_FHIR',
@@ -833,7 +894,7 @@ export function coletarErrosSaidaFhirConfig(
     );
     erros.push(
       ...resumo.errosUx,
-      ...resumo.avisosUx.map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }))
+      ...resumo.avisosBloqueantesUx.map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }))
     );
   }
   return erros;
