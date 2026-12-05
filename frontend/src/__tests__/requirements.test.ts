@@ -360,6 +360,34 @@ describe('3. Mock fail-closed alinhado ao MotorConversao', () => {
     expect(res.payloadSaida).toBeUndefined();
     expect(res.erros.some((e) => e.motivo.includes('toString'))).toBe(true);
   });
+
+  it('validarConfiguracao no modo mock reporta pendências FHIR apenas quando toFHIR tem regras', async () => {
+    const mock = criarMockMappingApi(MAPEAMENTO_BASICO_TESTE);
+    const configComPendencia = {
+      ...MAPEAMENTO_BASICO_TESTE,
+      mapeamentos: MAPEAMENTO_BASICO_TESTE.mapeamentos.map((m) =>
+        m.recurso === 'ServiceRequest'
+          ? {
+              ...m,
+              toFHIR: [
+                {
+                  caminhoDestino: 'resourceType',
+                  tipoConversao: 'CONSTANTE' as const,
+                  parametroConversao: 'ServiceRequest',
+                  obrigatorio: true,
+                },
+              ],
+            }
+          : m
+      ),
+    };
+
+    const resComPendencia = await mock.validarConfiguracao(configComPendencia);
+    expect(resComPendencia.avisos.some((a) => a.local.startsWith('ServiceRequest.toFHIR'))).toBe(true);
+
+    const resVazio = await mock.validarConfiguracao(MAPEAMENTO_BASICO_TESTE);
+    expect(resVazio.avisos.some((a) => a.local.startsWith('ServiceRequest.toFHIR'))).toBe(false);
+  });
 });
 
 describe('4. Adapter HTTP e contrato CT-04 (Cenário 6 e Cenário 7)', () => {

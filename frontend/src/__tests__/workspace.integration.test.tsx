@@ -16,6 +16,7 @@ import { mappingGateway, SemConfigAtivaError } from '../services/mappingGateway'
 import { criarMockMappingApi } from '../services/mockMappingApi';
 import { MAPEAMENTO_BASICO_TESTE } from '../test/mapeamentoBasico';
 import type { MapeamentoConfig } from '../types/domain';
+import type { ResultadoOperacao } from '../types/ui';
 
 function criarAuthHttpParaTeste(): AuthGateway {
   return {
@@ -60,7 +61,7 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('valida os campos marcados com asterisco sob demanda e somente quando FHIR é o destino', async () => {
+  it('valida os campos marcados com asterisco sob demanda para recursos com toFHIR preenchido', async () => {
     carregarMapeamentoBasico();
     const validarNoGateway = vi.spyOn(mappingGateway, 'validarConfiguracao');
     const salvarNoGateway = vi.spyOn(mappingGateway, 'salvarConfiguracao');
@@ -78,17 +79,13 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(validarNoGateway).not.toHaveBeenCalled();
 
+    // ServiceRequest possui toFHIR: [], portanto Validar aceita sem pendências obrigatórias (PR #115)
     fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
-    const resultado = within(await screen.findByRole('status'));
-    expect(resultado.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
-    expect(resultado.getAllByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).toHaveLength(6);
-    expect(resultado.getByText('status', { selector: 'code' })).toBeInTheDocument();
-    expect(resultado.getByText('intent', { selector: 'code' })).toBeInTheDocument();
-    expect(resultado.getByText('subject.reference ou subject.display', { selector: 'code' })).toBeInTheDocument();
-    expect(resultado.queryByRole('button', { name: /Localizar no editor/i })).not.toBeInTheDocument();
+    const validacaoInicial = within(await screen.findByRole('status'));
+    expect(validacaoInicial.getByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
     expect(validarNoGateway).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(resultado.getByRole('button', { name: 'Fechar alerta' }));
+    fireEvent.click(validacaoInicial.getByRole('button', { name: 'Fechar alerta' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
     fireEvent.click(camposFhir.getByRole('button', { name: 'resourceType' }));
@@ -102,7 +99,13 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(salvarNoGateway).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
-    await screen.findByText('A validação encontrou pendências no mapeamento.');
+    const resultado = within(await screen.findByRole('status'));
+    expect(resultado.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(resultado.getAllByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).toHaveLength(5);
+    expect(resultado.getByText('status', { selector: 'code' })).toBeInTheDocument();
+    expect(resultado.getByText('intent', { selector: 'code' })).toBeInTheDocument();
+    expect(resultado.getByText('subject.reference ou subject.display', { selector: 'code' })).toBeInTheDocument();
+    expect(resultado.queryByRole('button', { name: /Localizar no editor/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -110,9 +113,50 @@ describe('Integração de Workspace (App.tsx)', () => {
     fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Patient' } });
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
-    const validacaoLegado = within(await screen.findByRole('status'));
-    expect(validacaoLegado.getByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
-    expect(validacaoLegado.queryByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).not.toBeInTheDocument();
+    const validacaoOutroContexto = within(await screen.findByRole('status'));
+    expect(validacaoOutroContexto.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(validacaoOutroContexto.getByText('subject.reference ou subject.display', { selector: 'code' })).toBeInTheDocument();
+    expect(
+      validacaoOutroContexto.getAllByRole('button', { name: 'Localizar no editor (ServiceRequest · Legado → FHIR)' })
+    ).toHaveLength(5);
+  });
+
+  it('bloqueia Validar quando outro recurso ou a aba FHIR -> Legado possui toFHIR incompleto e aceita toFHIR vazio', async () => {
+    carregarMapeamentoBasico();
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    // Aceita quando ServiceRequest tem toFHIR: [] e Observation tem toFHIR completo
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    expect(await screen.findByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
+
+    // Torna Observation.toFHIR incompleto removendo a regra obrigatória de status
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Observation' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Traduzir código por tabela.*status/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conexão' }));
+
+    // Seleciona outro recurso (Patient) em Legado -> FHIR e valida
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Patient' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    const erroOutroRecurso = within(await screen.findByRole('status'));
+    expect(erroOutroRecurso.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(erroOutroRecurso.getByText('status', { selector: 'code' })).toBeInTheDocument();
+    expect(
+      erroOutroRecurso.getByRole('button', { name: 'Localizar no editor (Observation · Legado → FHIR)' })
+    ).toBeInTheDocument();
+
+    // Muda para a aba FHIR -> Legado e valida novamente
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    const erroAbaLegado = within(await screen.findByRole('status'));
+    expect(erroAbaLegado.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(erroAbaLegado.getByText('status', { selector: 'code' })).toBeInTheDocument();
+    fireEvent.click(
+      erroAbaLegado.getByRole('button', { name: 'Localizar no editor (Observation · Legado → FHIR)' })
+    );
+    expect(screen.getByRole('combobox', { name: /Recurso FHIR/ })).toHaveValue('Observation');
+    expect(screen.getByRole('button', { name: 'Legado → FHIR' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('permite salvar em LEGADO_PARA_FHIR quando o recurso não possui regras toFHIR e bloqueia quando há regras incompletas', async () => {
@@ -1655,5 +1699,294 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(status.getByText(/Falha ao buscar configuração ativa \(HTTP 503\)/i)).toBeInTheDocument();
     expect(status.getByText('Editor desatualizado')).toBeInTheDocument();
     expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
+  });
+
+  it('preserva edições no rascunho e mantém isDirty quando uma edição ocorre durante salvamento pendente', async () => {
+    type ResultadoSalvar = ResultadoOperacao & { configConfirmada?: MapeamentoConfig };
+    let resolverSave!: (res: ResultadoSalvar) => void;
+    const salvarSpy = vi
+      .spyOn(mappingGateway, 'salvarConfiguracao')
+      .mockImplementation(
+        () =>
+          new Promise<ResultadoSalvar>((resolve) => {
+            resolverSave = resolve;
+          })
+      );
+
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    await waitFor(() => expect(salvarSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: 'Salvar mapeamento' })).toBeDisabled();
+
+    const chamadaSave = salvarSpy.mock.calls[0];
+    if (!chamadaSave) throw new Error('salvarConfiguracao não foi chamada');
+    const configSubmetida = structuredClone(chamadaSave[0]);
+
+    // Edita o rascunho enquanto o POST /api/config ainda está pendente
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    fireEvent.click(screen.getByRole('button', { name: /CLINICA_DEMO/i }));
+    const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Valor constante' }), {
+      target: { value: 'CLINICA_ATUALIZADA_EM_VOO' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+
+    expect(screen.getByRole('button', { name: /CLINICA_ATUALIZADA_EM_VOO/i })).toBeInTheDocument();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    // Abre outra regra no RuleDrawer antes de o POST resolver
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*intencaoPedido/i }));
+    expect(screen.getByRole('complementary', { name: 'Regras de transformação' })).toBeInTheDocument();
+
+    await act(async () => {
+      resolverSave({
+        acao: 'SALVAR',
+        sucesso: true,
+        timestamp: '2026-12-04T21:20:00-03:00',
+        mensagemResumo: 'Configuração salva com sucesso.',
+        erros: [],
+        avisos: [],
+        configConfirmada: configSubmetida,
+      });
+    });
+
+    await screen.findByText('Configuração salva com sucesso.');
+    expect(screen.getByRole('button', { name: 'Salvar mapeamento' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /CLINICA_ATUALIZADA_EM_VOO/i })).toBeInTheDocument();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Regras de transformação' })).toBeInTheDocument();
+
+    // Descartar alterações deve voltar para a configuração confirmada pelo servidor
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByRole('button', { name: /CLINICA_DEMO/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /CLINICA_ATUALIZADA_EM_VOO/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+  });
+
+  it('bloqueia salvamento e ativação quando GET /api/config/ativa falha após reativação e reabilita após Recarregar do servidor', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-conf01' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            versao: 1,
+            ativa: true,
+            validada: true,
+            criadoEm: '2026-12-01T10:00:00',
+            criadoPor: 'editor',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    const alertaPersistente = await screen.findByRole('alert');
+    expect(alertaPersistente).toHaveTextContent(/Editor desatualizado/i);
+    const botaoRecarregar = within(alertaPersistente).getByRole('button', {
+      name: 'Recarregar do servidor',
+    });
+    expect(botaoRecarregar).toBeEnabled();
+
+    const botaoSalvar = screen.getByRole('button', { name: 'Salvar mapeamento' });
+    expect(botaoSalvar).toBeDisabled();
+    expect(botaoSalvar).toHaveAttribute('title', expect.stringMatching(/Editor desatualizado/i));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const botaoImportarEAtivar = screen.getByRole('button', { name: 'Importar e Ativar (UC-04)' });
+    expect(botaoImportarEAtivar).toBeDisabled();
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          valida: true,
+          erros: [],
+          avisos: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    await screen.findByText('Configuração validada com sucesso pelo servidor.');
+    expect(screen.getByRole('alert')).toHaveTextContent(/Editor desatualizado/i);
+    expect(screen.getByRole('button', { name: 'Recarregar do servidor' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Salvar mapeamento' })).toBeDisabled();
+
+    const chamadasPostConfig = fetchSpy.mock.calls.filter(
+      ([url, init]) => url === '/api/config' && (init?.method ?? 'GET') === 'POST'
+    );
+    expect(chamadasPostConfig).toHaveLength(0);
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          versao: 1,
+          conteudo: JSON.stringify(MAPEAMENTO_BASICO_TESTE),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Recarregar do servidor' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Salvar mapeamento' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Importar e Ativar (UC-04)' })).toBeEnabled();
+    expect(await screen.findByText('Configuração ativa recarregada do servidor.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mapeamento de campos' }));
+    expect(await screen.findByText(/0 conexões ativas/i)).toBeInTheDocument();
+  });
+
+  it('recusa enviar POST /api/config via guarda defensiva de salvarMapeamento e importarEAtivarConfiguracao quando editorDesatualizado é true', async () => {
+    const gatewayCustom = {
+      ...criarMockMappingApi(CONFIG_INICIAL_SINTETICA),
+      modoMock: false,
+      buscarConfiguracaoAtiva: vi
+        .fn()
+        .mockResolvedValueOnce(CONFIG_INICIAL_SINTETICA)
+        .mockRejectedValueOnce(new Error('Falha de rede na recarga')),
+      reativarVersao: vi.fn().mockResolvedValue({
+        acao: 'REATIVAR' as const,
+        sucesso: true,
+        timestamp: '2026-12-04T21:50:00',
+        mensagemResumo: 'Versão 1 reativada.',
+        erros: [],
+        avisos: [],
+        versaoReativada: {
+          versao: 1,
+          ativa: true,
+          validada: true,
+          criadoEm: '2026-12-01T10:00:00',
+          criadoPor: 'editor',
+        },
+      }),
+      salvarConfiguracao: vi.fn(),
+    };
+
+    const { result } = renderHook(() => useMappingWorkspace(gatewayCustom, FHIR_CATALOG));
+    await waitFor(() => {
+      expect(result.current.estadoConexao).toBe('SINCRONIZADO');
+    });
+
+    await act(async () => {
+      await result.current.reativarVersao(1);
+    });
+    expect(result.current.editorDesatualizado).toBe(true);
+
+    await act(async () => {
+      await result.current.salvarMapeamento();
+    });
+    expect(gatewayCustom.salvarConfiguracao).not.toHaveBeenCalled();
+    expect(result.current.resultadoOperacao?.sucesso).toBe(false);
+
+    await act(async () => {
+      await result.current.importarEAtivarConfiguracao(MAPEAMENTO_BASICO_TESTE);
+    });
+    expect(gatewayCustom.salvarConfiguracao).not.toHaveBeenCalled();
+    expect(result.current.resultadoOperacao?.sucesso).toBe(false);
+  });
+
+  it('limpa a regra em edição no RuleDrawer ao clicar em Recarregar do servidor após falha na recarga pós-reativação', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-p2' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            versao: 1,
+            ativa: true,
+            validada: true,
+            criadoEm: '2026-12-01T10:00:00',
+            criadoPor: 'editor',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    await screen.findByRole('alert');
+
+    // Abre uma regra no RuleDrawer enquanto o editor está desatualizado
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    fireEvent.click(screen.getByRole('button', { name: /CLINICA_DEMO/i }));
+    const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.getByRole('textbox', { name: 'Valor constante' })).toHaveValue('CLINICA_DEMO');
+
+    const conteudoReativado = fixtureMvp.replace('CLINICA_DEMO', 'CLINICA_REATIVADA_SERVIDOR');
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          versao: 1,
+          conteudo: conteudoReativado,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recarregar do servidor' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+    expect(await screen.findByText('Configuração ativa recarregada do servidor.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /CLINICA_REATIVADA_SERVIDOR/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /CLINICA_DEMO/i })).not.toBeInTheDocument();
   });
 });
