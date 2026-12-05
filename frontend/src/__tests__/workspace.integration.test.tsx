@@ -61,7 +61,7 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('valida os campos marcados com asterisco sob demanda e somente quando FHIR é o destino', async () => {
+  it('valida os campos marcados com asterisco sob demanda para recursos com toFHIR preenchido', async () => {
     carregarMapeamentoBasico();
     const validarNoGateway = vi.spyOn(mappingGateway, 'validarConfiguracao');
     const salvarNoGateway = vi.spyOn(mappingGateway, 'salvarConfiguracao');
@@ -79,17 +79,13 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(validarNoGateway).not.toHaveBeenCalled();
 
+    // ServiceRequest possui toFHIR: [], portanto Validar aceita sem pendências obrigatórias (PR #115)
     fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
-    const resultado = within(await screen.findByRole('status'));
-    expect(resultado.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
-    expect(resultado.getAllByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).toHaveLength(6);
-    expect(resultado.getByText('status', { selector: 'code' })).toBeInTheDocument();
-    expect(resultado.getByText('intent', { selector: 'code' })).toBeInTheDocument();
-    expect(resultado.getByText('subject.reference ou subject.display', { selector: 'code' })).toBeInTheDocument();
-    expect(resultado.queryByRole('button', { name: /Localizar no editor/i })).not.toBeInTheDocument();
+    const validacaoInicial = within(await screen.findByRole('status'));
+    expect(validacaoInicial.getByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
     expect(validarNoGateway).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(resultado.getByRole('button', { name: 'Fechar alerta' }));
+    fireEvent.click(validacaoInicial.getByRole('button', { name: 'Fechar alerta' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
     fireEvent.click(camposFhir.getByRole('button', { name: 'resourceType' }));
@@ -103,7 +99,13 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(salvarNoGateway).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
-    await screen.findByText('A validação encontrou pendências no mapeamento.');
+    const resultado = within(await screen.findByRole('status'));
+    expect(resultado.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(resultado.getAllByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).toHaveLength(5);
+    expect(resultado.getByText('status', { selector: 'code' })).toBeInTheDocument();
+    expect(resultado.getByText('intent', { selector: 'code' })).toBeInTheDocument();
+    expect(resultado.getByText('subject.reference ou subject.display', { selector: 'code' })).toBeInTheDocument();
+    expect(resultado.queryByRole('button', { name: /Localizar no editor/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -111,9 +113,50 @@ describe('Integração de Workspace (App.tsx)', () => {
     fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Patient' } });
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
-    const validacaoLegado = within(await screen.findByRole('status'));
-    expect(validacaoLegado.getByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
-    expect(validacaoLegado.queryByText(/campo obrigatório ainda não mapeado na coluna Recurso FHIR R4/i)).not.toBeInTheDocument();
+    const validacaoOutroContexto = within(await screen.findByRole('status'));
+    expect(validacaoOutroContexto.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(validacaoOutroContexto.getByText('subject.reference ou subject.display', { selector: 'code' })).toBeInTheDocument();
+    expect(
+      validacaoOutroContexto.getAllByRole('button', { name: 'Localizar no editor (ServiceRequest · Legado → FHIR)' })
+    ).toHaveLength(5);
+  });
+
+  it('bloqueia Validar quando outro recurso ou a aba FHIR -> Legado possui toFHIR incompleto e aceita toFHIR vazio', async () => {
+    carregarMapeamentoBasico();
+    render(<App />);
+    await screen.findByText(/3 conexões ativas/i);
+
+    // Aceita quando ServiceRequest tem toFHIR: [] e Observation tem toFHIR completo
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    expect(await screen.findByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
+
+    // Torna Observation.toFHIR incompleto removendo a regra obrigatória de status
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Observation' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Legado → FHIR' }));
+    fireEvent.click(screen.getByRole('button', { name: /Traduzir código por tabela.*status/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conexão' }));
+
+    // Seleciona outro recurso (Patient) em Legado -> FHIR e valida
+    fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), { target: { value: 'Patient' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    const erroOutroRecurso = within(await screen.findByRole('status'));
+    expect(erroOutroRecurso.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(erroOutroRecurso.getByText('status', { selector: 'code' })).toBeInTheDocument();
+    expect(
+      erroOutroRecurso.getByRole('button', { name: 'Localizar no editor (Observation · Legado → FHIR)' })
+    ).toBeInTheDocument();
+
+    // Muda para a aba FHIR -> Legado e valida novamente
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    const erroAbaLegado = within(await screen.findByRole('status'));
+    expect(erroAbaLegado.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(erroAbaLegado.getByText('status', { selector: 'code' })).toBeInTheDocument();
+    fireEvent.click(
+      erroAbaLegado.getByRole('button', { name: 'Localizar no editor (Observation · Legado → FHIR)' })
+    );
+    expect(screen.getByRole('combobox', { name: /Recurso FHIR/ })).toHaveValue('Observation');
+    expect(screen.getByRole('button', { name: 'Legado → FHIR' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('permite salvar em LEGADO_PARA_FHIR quando o recurso não possui regras toFHIR e bloqueia quando há regras incompletas', async () => {

@@ -43,6 +43,25 @@ import {
 
 const CONFIG_VAZIA: MapeamentoConfig = { mapeamentos: [], dominios: [] };
 
+function coletarPendenciasObrigatoriasFhir(
+  config: MapeamentoConfig,
+  catalogoFhir: CatalogoFhir
+): ErroValidacao[] {
+  const recursosComSaidaFhir = new Set(
+    config.mapeamentos
+      .filter((mapeamento) => mapeamento.toFHIR.length > 0)
+      .map(({ recurso }) => recurso)
+  );
+  return [...recursosComSaidaFhir].flatMap((recurso) =>
+    avaliarPendenciasRecurso(
+      config,
+      recurso,
+      'LEGADO_PARA_FHIR',
+      catalogoFhir[recurso].requisitos
+    ).avisosUx.map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }))
+  );
+}
+
 function converterOrigemParaDestinoInverso(caminhoOrigem: string): string {
   const limpo = caminhoOrigem.trim();
   if (limpo.startsWith('$.')) return limpo.slice(2);
@@ -824,17 +843,28 @@ export function useMappingWorkspace(
   );
 
   const validarMapeamento = useCallback(async () => {
-    const resumoLocal = avaliarPendenciasRecurso(draftConfig, recursoAtual, sentidoAtual, catalogoFhir[recursoAtual].requisitos);
-    const pendencias = resumoLocal.avisosUx.map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }));
+    const canonica = serializarConfigParaContrato(draftConfig);
+    const resumoLocal = avaliarPendenciasRecurso(
+      canonica,
+      recursoAtual,
+      sentidoAtual,
+      catalogoFhir[recursoAtual].requisitos
+    );
+    const pendencias = coletarPendenciasObrigatoriasFhir(canonica, catalogoFhir);
     setCarregando(true);
     try {
-      const canonica = serializarConfigParaContrato(draftConfig);
       const res = await gateway.validarConfiguracao(canonica);
       const chavesVistas = new Set(res.erros.map((e) => `${e.local}|${e.motivo}`));
       const errosLocaisExtras = [...resumoLocal.errosUx, ...pendencias].filter(
         (e) => !chavesVistas.has(`${e.local}|${e.motivo}`)
       );
       const errosCombinados = [...res.erros, ...errosLocaisExtras];
+      const chavesPendencias = new Set(
+        pendencias.map((p) => `${p.alvo?.recurso ?? ''}|${p.motivo}`)
+      );
+      const avisosFiltrados = res.avisos.filter(
+        (a) => !chavesPendencias.has(`${a.alvo?.recurso ?? ''}|${a.motivo}`)
+      );
       setResultadoOperacao({
         ...res,
         contexto: chaveContexto,
@@ -843,6 +873,7 @@ export function useMappingWorkspace(
           ? 'A validação encontrou pendências no mapeamento.'
           : res.mensagemResumo,
         erros: errosCombinados,
+        avisos: avisosFiltrados,
       });
     } catch {
       setResultadoOperacao({
@@ -921,13 +952,7 @@ export function useMappingWorkspace(
     setCarregando(true);
     try {
       const canonica = serializarConfigParaContrato(draftConfig);
-      const recursosComSaidaFhir = new Set(
-        canonica.mapeamentos.filter((mapeamento) => mapeamento.toFHIR.length > 0).map(({ recurso }) => recurso)
-      );
-      const pendencias = [...recursosComSaidaFhir].flatMap((recurso) =>
-        avaliarPendenciasRecurso(canonica, recurso, 'LEGADO_PARA_FHIR', catalogoFhir[recurso].requisitos).avisosUx
-          .map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }))
-      );
+      const pendencias = coletarPendenciasObrigatoriasFhir(canonica, catalogoFhir);
       if (pendencias.length > 0) {
         setResultadoOperacao({
           acao: 'SALVAR',

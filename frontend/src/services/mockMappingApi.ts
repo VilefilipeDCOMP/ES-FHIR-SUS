@@ -208,7 +208,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
     },
 
     async validarConfiguracao(config) {
-      const res = validarConfiguracaoDesconhecida(config);
+      const res = validarConfiguracaoDesconhecida(config, FHIR_CATALOG);
       return {
         acao: 'VALIDAR',
         sucesso: res.ok,
