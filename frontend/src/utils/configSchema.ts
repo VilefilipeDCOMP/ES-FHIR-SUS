@@ -275,7 +275,7 @@ export function validarConfiguracaoDesconhecida(
         configParcial,
         map.recurso,
         'LEGADO_PARA_FHIR',
-        catalogo[map.recurso].requisitos
+        catalogo
       );
       avisos.push(...resumoFhir.avisosUx.map((aviso) => ({
         ...aviso,
@@ -360,7 +360,7 @@ function validarListaRegras(
     const condicaoTrimada = typeof condicao === 'string' ? condicao.trim() : '';
     const base = {
       caminhoDestino: destinoRaw,
-      obrigatorio: Boolean(obrigatorioRaw),
+      obrigatorio: obrigatorioRaw === true,
       ...(condicaoTrimada ? { condicaoObrigatoriedade: condicaoTrimada } : {}),
     };
 

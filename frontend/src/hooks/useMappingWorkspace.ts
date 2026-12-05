@@ -32,6 +32,7 @@ import {
   analisarCaminhoDestino,
   analisarCaminhoOrigem,
   avaliarPendenciasRecurso,
+  coletarErrosSaidaFhirConfig,
   criarTabelaInversa,
   listarReferenciasDominio,
   obterRegrasDoSentido,
@@ -42,25 +43,6 @@ import {
 } from '../utils/mappingValidation';
 
 const CONFIG_VAZIA: MapeamentoConfig = { mapeamentos: [], dominios: [] };
-
-function coletarPendenciasObrigatoriasFhir(
-  config: MapeamentoConfig,
-  catalogoFhir: CatalogoFhir
-): ErroValidacao[] {
-  const recursosComSaidaFhir = new Set(
-    config.mapeamentos
-      .filter((mapeamento) => mapeamento.toFHIR.length > 0)
-      .map(({ recurso }) => recurso)
-  );
-  return [...recursosComSaidaFhir].flatMap((recurso) =>
-    avaliarPendenciasRecurso(
-      config,
-      recurso,
-      'LEGADO_PARA_FHIR',
-      catalogoFhir[recurso].requisitos
-    ).avisosUx.map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }))
-  );
-}
 
 function converterOrigemParaDestinoInverso(caminhoOrigem: string): string {
   const limpo = caminhoOrigem.trim();
@@ -725,15 +707,18 @@ export function useMappingWorkspace(
         return;
       }
 
-      const validacao = validarConfiguracaoDesconhecida(configImportada, catalogoFhir);
-      if (!validacao.ok || !validacao.config) {
+      const validacao = validarConfiguracaoDesconhecida(configImportada);
+      const erros = validacao.config
+        ? coletarErrosSaidaFhirConfig(validacao.config, catalogoFhir)
+        : validacao.erros;
+      if (!validacao.config || erros.length > 0) {
         setResultadoOperacao({
           acao: 'IMPORTAR',
           sucesso: false,
           timestamp: new Date().toISOString(),
           mensagemResumo:
             'Importação rejeitada (RF012). A configuração ativa não foi alterada.',
-          erros: validacao.erros,
+          erros,
           avisos: validacao.avisos,
         });
         return;
@@ -866,23 +851,22 @@ export function useMappingWorkspace(
 
   const validarMapeamento = useCallback(async () => {
     const canonica = serializarConfigParaContrato(draftConfig);
-    const resumoLocal = avaliarPendenciasRecurso(
-      canonica,
-      recursoAtual,
-      sentidoAtual,
-      catalogoFhir[recursoAtual].requisitos
+    const errosFhir = coletarErrosSaidaFhirConfig(
+      canonica, catalogoFhir, sentidoAtual === 'LEGADO_PARA_FHIR' ? recursoAtual : undefined
     );
-    const pendencias = coletarPendenciasObrigatoriasFhir(canonica, catalogoFhir);
+    const errosLocais = sentidoAtual === 'FHIR_PARA_LEGADO'
+      ? [...errosFhir, ...avaliarPendenciasRecurso(canonica, recursoAtual, sentidoAtual, catalogoFhir).errosUx]
+      : errosFhir;
     setCarregando(true);
     try {
       const res = await gateway.validarConfiguracao(canonica);
       const chavesVistas = new Set(res.erros.map((e) => `${e.local}|${e.motivo}`));
-      const errosLocaisExtras = [...resumoLocal.errosUx, ...pendencias].filter(
+      const errosLocaisExtras = errosLocais.filter(
         (e) => !chavesVistas.has(`${e.local}|${e.motivo}`)
       );
       const errosCombinados = [...res.erros, ...errosLocaisExtras];
       const chavesPendencias = new Set(
-        pendencias.map((p) => `${p.alvo?.recurso ?? ''}|${p.motivo}`)
+        errosFhir.map((p) => `${p.alvo?.recurso ?? ''}|${p.motivo}`)
       );
       const avisosFiltrados = res.avisos.filter(
         (a) => !chavesPendencias.has(`${a.alvo?.recurso ?? ''}|${a.motivo}`)
@@ -905,7 +889,7 @@ export function useMappingWorkspace(
         timestamp: new Date().toISOString(),
         mensagemResumo: 'Falha ao validar a configuração.',
         erros: [
-          ...pendencias,
+          ...errosLocais,
           {
             local: 'API (/api/config/validar)',
             motivo: 'Servidor indisponível ou erro de rede.',
@@ -994,7 +978,7 @@ export function useMappingWorkspace(
     setCarregando(true);
     try {
       const canonica = serializarConfigParaContrato(draftConfig);
-      const pendencias = coletarPendenciasObrigatoriasFhir(canonica, catalogoFhir);
+      const pendencias = coletarErrosSaidaFhirConfig(canonica, catalogoFhir);
       if (pendencias.length > 0) {
         setResultadoOperacao({
           acao: 'SALVAR',

@@ -1,10 +1,20 @@
-import { FHIR_CATALOG, type RequisitoObrigatorioFhir } from '../data/fhirCatalog';
+import {
+  FHIR_CATALOG,
+  normalizarIndicesCaminhoFhir,
+  obterBindingObrigatorioFhir,
+  obterTipoNaoTextualDestinoFhir,
+  VARIANTES_VALUE_X_OBSERVATION,
+  type CatalogoFhir,
+  type RequisitoObrigatorioFhir,
+} from '../data/fhirCatalog';
 import type {
   DominioValores,
   MapeamentoConfig,
   RecursoFhir,
   RegraCampo,
   SentidoTipo,
+  TipoConversao,
+  TipoConversaoAvancada,
 } from '../types/domain';
 import type {
   AlvoNavegacaoErro,
@@ -247,7 +257,7 @@ export function serializarRegraParaContrato(regra: RegraCampo): RegraCampo {
     ? regra.condicaoObrigatoriedade.trim()
     : '';
   const obrigatoriedade = {
-    obrigatorio: Boolean(regra.obrigatorio),
+    obrigatorio: regra.obrigatorio === true,
     ...(condicao ? { condicaoObrigatoriedade: condicao } : {}),
   };
   if (regra.tipoConversao === 'CONSTANTE') {
@@ -466,10 +476,70 @@ export function caminhoFhirAtendeRequisito(
   requisito: { caminhosAceitos: readonly string[]; objetosAceitos?: readonly string[] }
 ): boolean {
   if (!analisarCaminhoDestino(caminho).ok) return false;
-  const relativo = caminho.replace(/\[\d+\]/g, '[0]');
-  return requisito.objetosAceitos?.includes(relativo) === true || requisito.caminhosAceitos.some(
-    (aceito) => relativo === aceito || relativo.startsWith(`${aceito}.`) || relativo.startsWith(`${aceito}[`)
-  );
+  const relativo = normalizarIndicesCaminhoFhir(caminho);
+  return requisito.caminhosAceitos.includes(relativo) || requisito.objetosAceitos?.includes(relativo) === true;
+}
+
+export function diagnosticarAderenciaRegraFhirR4(params: {
+  recurso: RecursoFhir;
+  caminhoDestino: string;
+  tipoConversao: TipoConversao | TipoConversaoAvancada;
+  parametroConversao?: string | null;
+  codigosDominio?: readonly string[];
+  catalogo?: CatalogoFhir;
+}): string[] {
+  const dest = params.caminhoDestino.trim();
+  if (!dest || !analisarCaminhoDestino(dest).ok) return [];
+
+  const problemas: string[] = [];
+  const catalogo = params.catalogo ?? FHIR_CATALOG;
+  const valor = params.parametroConversao ?? '';
+
+  if (dest === 'resourceType' && params.tipoConversao === 'CONSTANTE') {
+    if (valor.trim() && valor !== params.recurso) {
+      problemas.push(
+        `O valor constante de resourceType deve ser "${params.recurso}" (recebido "${valor}").`
+      );
+    }
+    return problemas;
+  }
+
+  const tipoNaoTextual = obterTipoNaoTextualDestinoFhir(params.recurso, dest, catalogo);
+  if (params.tipoConversao === 'CONSTANTE' && tipoNaoTextual !== undefined) {
+    if (tipoNaoTextual === 'objeto') {
+      problemas.push(
+        `O elemento "${dest}" é um objeto estruturado no FHIR R4 e não aceita CONSTANTE textual (mapeie seus subcampos ou use EXPRESSAO).`
+      );
+    } else {
+      const sugestao =
+        tipoNaoTextual === 'decimal'
+          ? 'DIRETA, TRANSFORMACAO (para_decimal) ou EXPRESSAO JSONata'
+          : 'DIRETA ou EXPRESSAO JSONata';
+      problemas.push(
+        `O campo "${dest}" exige tipo ${tipoNaoTextual} no FHIR R4, mas CONSTANTE grava texto literal (use ${sugestao}).`
+      );
+    }
+  }
+
+  const binding = obterBindingObrigatorioFhir(params.recurso, dest);
+  if (binding) {
+    const valoresAceitos = `Os códigos aceitos são ${binding.codigosAceitos.join(', ')}.`;
+    if (params.tipoConversao === 'CONSTANTE' && valor.trim() && !binding.codigosAceitos.includes(valor)) {
+      problemas.push(
+        `Código ${JSON.stringify(valor)} inválido para "${dest}" no ValueSet R4 (${binding.nomeValueSet}). ${valoresAceitos}`
+      );
+    } else if (params.tipoConversao === 'DOMINIO' && params.codigosDominio) {
+      const invalidos = new Set(params.codigosDominio.filter((codigo) => !binding.codigosAceitos.includes(codigo)));
+      if (invalidos.size > 0) {
+        const codigos = [...invalidos].map((codigo) => JSON.stringify(codigo)).join(', ');
+        problemas.push(
+          `A tabela de domínio usa ${codigos} em "${dest}", fora do ValueSet R4 (${binding.nomeValueSet}). ${valoresAceitos}`
+        );
+      }
+    }
+  }
+
+  return problemas;
 }
 
 export interface ResumoObrigatorios {
@@ -494,29 +564,16 @@ export function avaliarPendenciasRecurso(
   config: MapeamentoConfig,
   recurso: RecursoFhir,
   sentido: SentidoTipo,
-  requisitosFhir = FHIR_CATALOG[recurso].requisitos
+  catalogo: CatalogoFhir = FHIR_CATALOG
 ): ResumoObrigatorios {
   const idxMap = config.mapeamentos.findIndex((m) => m.recurso === recurso);
   const listaNome = sentido === 'LEGADO_PARA_FHIR' ? 'toFHIR' : 'toLegado';
   const prefixoLocal = idxMap >= 0 ? `mapeamentos[${idxMap}].${listaNome}` : `${recurso}.${listaNome}`;
   const regras = obterRegrasDoSentido(config, recurso, sentido);
-  const requisitos = sentido === 'LEGADO_PARA_FHIR' ? requisitosFhir : [];
-  const destinos = regras.map(({ caminhoDestino }) => caminhoDestino.trim());
-  const pendentes = requisitos.filter((req) => !destinos.some((destino) => caminhoFhirAtendeRequisito(destino, req)));
+  const requisitos = sentido === 'LEGADO_PARA_FHIR' ? catalogo[recurso].requisitos : [];
   const errosUx: ErroValidacao[] = [];
   const avisosUx: ErroValidacao[] = [];
-
-  for (const req of pendentes) {
-    avisosUx.push({
-      local: req.caminhosAceitos.join(' ou '),
-      motivo: `${req.rotulo}: campo obrigatório ainda não mapeado na coluna Recurso FHIR R4.`,
-      severidade: 'AVISO',
-      campoDestino: req.caminhosAceitos[0],
-      alvo: { recurso, sentido, caminhoDestino: req.caminhosAceitos[0] },
-    });
-  }
-
-  const nomesDominios = new Set(config.dominios.map((d) => d.nome));
+  const regrasInvalidas = new Set<number>();
 
   regras.forEach((regra, idx) => {
     const localRegra = `${prefixoLocal}[${idx}]`;
@@ -524,6 +581,7 @@ export function avaliarPendenciasRecurso(
     if (regra.tipoConversao !== 'CONSTANTE') {
       const origRes = analisarCaminhoOrigem(regra.caminhoOrigem);
       if (!origRes.ok) {
+        regrasInvalidas.add(idx);
         errosUx.push({
           local: `${localRegra}.caminhoOrigem`,
           motivo: origRes.erro ?? 'Sintaxe de caminho não suportada.',
@@ -534,9 +592,12 @@ export function avaliarPendenciasRecurso(
       }
     }
 
+    let dominioDaRegra: DominioValores | undefined;
+
     if (regra.tipoConversao === 'DIRETA') {
       const paramDireta = (regra as { parametroConversao: unknown }).parametroConversao;
       if (paramDireta !== null && paramDireta !== undefined && String(paramDireta).trim() !== '') {
+        regrasInvalidas.add(idx);
         errosUx.push({
           local: `${localRegra}.parametroConversao`,
           motivo: 'deve ficar vazio (null) em DIRETA.',
@@ -548,7 +609,9 @@ export function avaliarPendenciasRecurso(
     } else if (regra.tipoConversao === 'DOMINIO') {
       const nomeDom = regra.parametroConversao.trim();
       const dom = config.dominios.find((d) => d.nome === nomeDom);
+      dominioDaRegra = dom;
       if (!nomeDom) {
+        regrasInvalidas.add(idx);
         errosUx.push({
           local: `${localRegra}.parametroConversao`,
           motivo: 'obrigatório em DOMINIO (nome do domínio).',
@@ -556,7 +619,8 @@ export function avaliarPendenciasRecurso(
           campoDestino: regra.caminhoDestino,
           alvo: { recurso, sentido, indiceRegra: idx, caminhoDestino: regra.caminhoDestino },
         });
-      } else if (!nomesDominios.has(nomeDom) || !dom || Object.keys(dom.equivalencia).length === 0) {
+      } else if (!dom || Object.keys(dom.equivalencia).length === 0) {
+        regrasInvalidas.add(idx);
         errosUx.push({
           local: `${localRegra}.parametroConversao`,
           motivo: `domínio inexistente ou vazio: ${nomeDom}`,
@@ -573,6 +637,7 @@ export function avaliarPendenciasRecurso(
       }
     } else if (regra.tipoConversao === 'CONSTANTE') {
       if (!regra.parametroConversao || regra.parametroConversao.trim() === '') {
+        regrasInvalidas.add(idx);
         errosUx.push({
           local: `${localRegra}.parametroConversao`,
           motivo: 'obrigatório em CONSTANTE.',
@@ -584,6 +649,7 @@ export function avaliarPendenciasRecurso(
     } else if (regra.tipoConversao === 'TRANSFORMACAO') {
       const erroTransformacao = validarParametroTransformacao(regra.parametroConversao ?? '');
       if (erroTransformacao) {
+        regrasInvalidas.add(idx);
         errosUx.push({
           local: `${localRegra}.parametroConversao`,
           motivo: erroTransformacao,
@@ -595,6 +661,7 @@ export function avaliarPendenciasRecurso(
     } else if (regra.tipoConversao === 'EXPRESSAO') {
       const expressao = (regra.parametroConversao ?? '').trim();
       if (!expressao || !sintaxeJsonataValida(expressao)) {
+        regrasInvalidas.add(idx);
         errosUx.push({
           local: `${localRegra}.parametroConversao`,
           motivo: 'Informe uma expressão JSONata válida.',
@@ -610,6 +677,7 @@ export function avaliarPendenciasRecurso(
         ? regra.condicaoObrigatoriedade
         : '';
       if (!sintaxeJsonataValida(condicao)) {
+        regrasInvalidas.add(idx);
         errosUx.push({
           local: `${localRegra}.condicaoObrigatoriedade`,
           motivo: 'Informe uma condição JSONata válida.',
@@ -619,10 +687,40 @@ export function avaliarPendenciasRecurso(
         });
       }
     }
+
+    if (sentido === 'LEGADO_PARA_FHIR' && !regrasInvalidas.has(idx)) {
+      const problemasR4 = diagnosticarAderenciaRegraFhirR4({
+        recurso,
+        caminhoDestino: regra.caminhoDestino,
+        tipoConversao: regra.tipoConversao,
+        parametroConversao: regra.parametroConversao,
+        codigosDominio: dominioDaRegra && Object.values(dominioDaRegra.equivalencia),
+        catalogo,
+      });
+      if (problemasR4.length > 0) {
+        regrasInvalidas.add(idx);
+        for (const motivo of problemasR4) {
+          avisosUx.push({
+            local: `${localRegra}.parametroConversao`,
+            motivo,
+            severidade: 'AVISO',
+            campoDestino: regra.caminhoDestino,
+            alvo: {
+              recurso,
+              sentido,
+              indiceRegra: idx,
+              caminhoDestino: regra.caminhoDestino,
+              nomeDominio: dominioDaRegra?.nome,
+            },
+          });
+        }
+      }
+    }
   });
 
   const errosDestinos = validarDestinosDoSentido(regras.map((r) => r.caminhoDestino));
   for (const [idx, msg] of errosDestinos.entries()) {
+    if (idx >= 0) regrasInvalidas.add(idx);
     const localErro = idx < 0 ? prefixoLocal : `${prefixoLocal}[${idx}].caminhoDestino`;
     const regra = idx >= 0 ? regras[idx] : undefined;
     errosUx.push({
@@ -639,6 +737,69 @@ export function avaliarPendenciasRecurso(
     });
   }
 
+  if (sentido === 'LEGADO_PARA_FHIR' && recurso === 'Observation') {
+    const variantes = regras.map(({ caminhoDestino }) => caminhoDestino.trim().split(/[.[]/, 1)[0] ?? '');
+    const variantesUsadas = new Set(variantes.filter((variante) => VARIANTES_VALUE_X_OBSERVATION.has(variante)));
+    if (variantesUsadas.size > 1) {
+      const primeiraVariante = variantesUsadas.values().next().value;
+      const indiceConflito = variantes.findIndex((variante) =>
+        variantesUsadas.has(variante) && variante !== primeiraVariante
+      );
+      variantes.forEach((variante, idx) => {
+        if (variantesUsadas.has(variante)) regrasInvalidas.add(idx);
+      });
+      const caminhoDestino = regras[indiceConflito]?.caminhoDestino;
+      avisosUx.push({
+        local: `${prefixoLocal}[${indiceConflito}].caminhoDestino`,
+        motivo: `Observation.value[x] permite apenas uma variante por recurso no FHIR R4 (encontradas: ${[...variantesUsadas].join(', ')}).`,
+        severidade: 'AVISO',
+        campoDestino: caminhoDestino,
+        alvo: {
+          recurso,
+          sentido,
+          indiceRegra: indiceConflito,
+          caminhoDestino,
+        },
+      });
+    }
+  }
+
+  const pendentes: RequisitoObrigatorioFhir[] = [];
+  for (const req of requisitos) {
+    const candidatas = regras
+      .map((regra, idx) => ({ regra, idx }))
+      .filter(({ regra }) => caminhoFhirAtendeRequisito(regra.caminhoDestino.trim(), req));
+
+    if (candidatas.length === 0) {
+      pendentes.push(req);
+      avisosUx.push({
+        local: req.caminhosAceitos.join(' ou '),
+        motivo: `${req.rotulo}: campo obrigatório ainda não mapeado na coluna Recurso FHIR R4.`,
+        severidade: 'AVISO',
+        campoDestino: req.caminhosAceitos[0],
+        alvo: { recurso, sentido, caminhoDestino: req.caminhosAceitos[0] },
+      });
+      continue;
+    }
+
+    const candidatasValidas = candidatas.filter(({ idx }) => !regrasInvalidas.has(idx));
+    const atendido = candidatasValidas.some(({ regra }) => regra.obrigatorio === true);
+    if (atendido) continue;
+
+    pendentes.push(req);
+    const candidataOpcional = candidatasValidas[0];
+    if (candidataOpcional) {
+      const { regra, idx } = candidataOpcional;
+      avisosUx.push({
+        local: `${prefixoLocal}[${idx}].obrigatorio`,
+        motivo: `${req.rotulo}: campo obrigatório do catálogo está mapeado como opcional (marque "Campo obrigatório na conversão").`,
+        severidade: 'AVISO',
+        campoDestino: regra.caminhoDestino,
+        alvo: { recurso, sentido, indiceRegra: idx, caminhoDestino: regra.caminhoDestino },
+      });
+    }
+  }
+
   return {
     mapeados: requisitos.length - pendentes.length,
     total: requisitos.length,
@@ -646,6 +807,36 @@ export function avaliarPendenciasRecurso(
     errosUx,
     avisosUx,
   };
+}
+
+export function coletarErrosSaidaFhirConfig(
+  config: MapeamentoConfig,
+  catalogo: CatalogoFhir = FHIR_CATALOG,
+  recursoObrigatorioExtra?: RecursoFhir
+): ErroValidacao[] {
+  const recursosAlvo = new Set<RecursoFhir>(
+    config.mapeamentos
+      .filter((mapeamento) => mapeamento.toFHIR.length > 0)
+      .map(({ recurso }) => recurso)
+  );
+  if (recursoObrigatorioExtra) {
+    recursosAlvo.add(recursoObrigatorioExtra);
+  }
+
+  const erros: ErroValidacao[] = [];
+  for (const recurso of recursosAlvo) {
+    const resumo = avaliarPendenciasRecurso(
+      config,
+      recurso,
+      'LEGADO_PARA_FHIR',
+      catalogo
+    );
+    erros.push(
+      ...resumo.errosUx,
+      ...resumo.avisosUx.map((aviso): ErroValidacao => ({ ...aviso, severidade: 'ERRO' }))
+    );
+  }
+  return erros;
 }
 
 export function detectarChavesDuplicadas(linhas: LinhaTerminologiaUI[]): string[] {

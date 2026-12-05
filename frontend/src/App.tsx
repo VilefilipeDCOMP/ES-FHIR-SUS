@@ -432,6 +432,7 @@ function AuthenticatedWorkspace({
           }:${regraEmEdicao.condicaoObrigatoriedade ?? ''}`}
           regra={regraEmEdicao}
           somenteConstante={novaRegra}
+          recurso={ws.recursoAtual}
           sentido={ws.sentidoAtual}
           configRascunho={ws.draftConfig}
           tabelaAtual={tabelaDaRegra}

@@ -61,7 +61,7 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('valida os campos marcados com asterisco sob demanda para recursos com toFHIR preenchido', async () => {
+  it('valida os campos marcados com asterisco sob demanda inclusive no recurso atual com toFHIR vazio', async () => {
     carregarMapeamentoBasico();
     const validarNoGateway = vi.spyOn(mappingGateway, 'validarConfiguracao');
     const salvarNoGateway = vi.spyOn(mappingGateway, 'salvarConfiguracao');
@@ -79,10 +79,11 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(validarNoGateway).not.toHaveBeenCalled();
 
-    // ServiceRequest possui toFHIR: [], portanto Validar aceita sem pendências obrigatórias (PR #115)
     fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
     const validacaoInicial = within(await screen.findByRole('status'));
-    expect(validacaoInicial.getByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
+    expect(validacaoInicial.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(validacaoInicial.getByText('resourceType', { selector: 'code' })).toBeInTheDocument();
+    expect(validacaoInicial.getAllByText(/campo obrigatório ainda não mapeado/i)).toHaveLength(6);
     expect(validarNoGateway).toHaveBeenCalledTimes(1);
 
     fireEvent.click(validacaoInicial.getByRole('button', { name: 'Fechar alerta' }));
@@ -212,6 +213,36 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(marcado.parentElement).toHaveClass('border-emerald-300');
     fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
     expect(await screen.findByText(/Validação local \(mock\) concluída sem erros/i)).toBeInTheDocument();
+  });
+
+  it('rejeita a ativação de um toFHIR incompleto e permite carregar o mesmo arquivo no rascunho', async () => {
+    const salvarNoGateway = vi.spyOn(mappingGateway, 'salvarConfiguracao');
+    const { container } = render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+    const incompleta = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const observation = incompleta.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
+    observation.toFHIR.find(({ caminhoDestino }) => caminhoDestino === 'status')!.obrigatorio = false;
+    const arquivo = new File([JSON.stringify(incompleta)], 'incompleta.json', { type: 'application/json' });
+    fireEvent.click(screen.getByRole('button', { name: 'Prévia do mapeamento' }));
+    const input = container.querySelector('input[type="file"]')!;
+    fireEvent.click(screen.getByRole('button', { name: 'Importar e Ativar (UC-04)' }));
+    fireEvent.change(input, { target: { files: [arquivo] } });
+    expect(await screen.findByText(/Importação rejeitada/)).toBeInTheDocument();
+    expect(screen.getByText(/Situação da observação:.*mapeado como opcional/)).toBeInTheDocument();
+    expect(salvarNoGateway).not.toHaveBeenCalled();
+    expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(CONFIG_INICIAL_SINTETICA);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Importar para rascunho' }));
+    fireEvent.change(input, { target: { files: [arquivo] } });
+    expect(await screen.findByText(/Configuração carregada no rascunho/)).toBeInTheDocument();
+    expect(JSON.parse(screen.getByText(/"mapeamentos":/).textContent!)).toEqual(incompleta);
+    expect(salvarNoGateway).not.toHaveBeenCalled();
+
+    const completa = new File([fixtureMvp], 'completa.json', { type: 'application/json' });
+    fireEvent.click(screen.getByRole('button', { name: 'Importar e Ativar (UC-04)' }));
+    fireEvent.change(input, { target: { files: [completa] } });
+    expect(await screen.findByText(/Configuração salva no armazenamento local/i)).toBeInTheDocument();
+    expect(salvarNoGateway).toHaveBeenCalledExactlyOnceWith(CONFIG_INICIAL_SINTETICA);
   });
 
   it('mantém a navegação para o editor quando o erro está em outro recurso ou sentido', async () => {
@@ -1298,12 +1329,19 @@ describe('Integração de Workspace (App.tsx)', () => {
     fireEvent.change(drawerInverso.getByLabelText('Código destino linha 1'), {
       target: { value: 'B' },
     });
+    expect(drawerInverso.getByRole('note')).toHaveTextContent(/"B".*fora do ValueSet R4/);
     fireEvent.click(drawerInverso.getByLabelText(/Aplicar inversa automaticamente/i));
     fireEvent.click(drawerInverso.getByRole('button', { name: 'Aplicar regra' }));
     expect(drawerInverso.getByRole('alert')).toHaveTextContent(
       /já existe um domínio com o nome "tab_custom_inverso"/i
     );
-    fireEvent.click(drawerInverso.getByRole('button', { name: 'Cancelar' }));
+    fireEvent.click(drawerInverso.getByLabelText(/Aplicar inversa automaticamente/i));
+    fireEvent.click(drawerInverso.getByRole('button', { name: 'Aplicar regra' }));
+    expect(screen.queryByRole('complementary', { name: 'Regras de transformação' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Validar' }));
+    const validacao = within(await screen.findByRole('status'));
+    expect(validacao.getByText('A validação encontrou pendências no mapeamento.')).toBeInTheDocument();
+    expect(validacao.getAllByText(/"B".*fora do ValueSet R4/)).toHaveLength(1);
 
     // 4) aplicarInversa com conflito de destino no sentido oposto deve acusar erro
     fireEvent.change(screen.getByRole('combobox', { name: /Recurso FHIR/ }), {

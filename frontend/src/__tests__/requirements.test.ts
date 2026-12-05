@@ -18,8 +18,10 @@ import {
   analisarCaminhoOrigem,
   avaliarPendenciasRecurso,
   caminhoFhirAtendeRequisito,
+  coletarErrosSaidaFhirConfig,
   criarTabelaInversa,
   detectarChavesDuplicadas,
+  diagnosticarAderenciaRegraFhirR4,
   listarReferenciasDominio,
   renomearDominioNaConfig,
   serializarRegraParaContrato,
@@ -177,6 +179,7 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
     expect(validacao.avisos).toEqual([]);
     expect(validacao.config).toEqual(original);
     expect(validacao.config?.mapeamentos).toHaveLength(8);
+    expect(coletarErrosSaidaFhirConfig(original, FHIR_CATALOG, 'ServiceRequest')).toEqual([]);
     for (const { recurso } of original.mapeamentos) {
       const resumo = avaliarPendenciasRecurso(original, recurso, 'LEGADO_PARA_FHIR');
       expect(resumo.total).toBeGreaterThan(0);
@@ -184,11 +187,14 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
     }
   });
 
-  it('distingue subcaminhos válidos, itens de lista e campos com nomes parecidos', () => {
-    expect(caminhoFhirAtendeRequisito('subject.reference', { caminhosAceitos: ['subject'] })).toBe(true);
-    expect(caminhoFhirAtendeRequisito('identifier[0].value', { caminhosAceitos: ['identifier'] })).toBe(true);
-    expect(caminhoFhirAtendeRequisito('subjectText.reference', { caminhosAceitos: ['subject'] })).toBe(false);
-    expect(caminhoFhirAtendeRequisito('subject[*].reference', { caminhosAceitos: ['subject'] })).toBe(false);
+  it('exige destinos explícitos e normaliza índices de lista', () => {
+    const pacienteDoPedido = FHIR_CATALOG.ServiceRequest.requisitos.find(({ rotulo }) => rotulo === 'Paciente')!;
+    expect(caminhoFhirAtendeRequisito('subject.reference', pacienteDoPedido)).toBe(true);
+    expect(caminhoFhirAtendeRequisito('subject', pacienteDoPedido)).toBe(true);
+    expect(caminhoFhirAtendeRequisito('subject.reference.extra', pacienteDoPedido)).toBe(false);
+    expect(caminhoFhirAtendeRequisito('subject.reference[0]', pacienteDoPedido)).toBe(false);
+    expect(caminhoFhirAtendeRequisito('subjectText.reference', pacienteDoPedido)).toBe(false);
+    expect(caminhoFhirAtendeRequisito('subject[*].reference', pacienteDoPedido)).toBe(false);
 
     const codigo = FHIR_CATALOG.Observation.requisitos.find(({ caminhosAceitos }) =>
       caminhosAceitos.includes('code.coding[0].code')
@@ -196,6 +202,84 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
     expect(caminhoFhirAtendeRequisito('code.coding[1].code', codigo)).toBe(true);
     expect(caminhoFhirAtendeRequisito('code.coding[0].system', codigo)).toBe(false);
     expect(caminhoFhirAtendeRequisito('code', codigo)).toBe(true);
+  });
+
+  it.each(['Patient', 'Practitioner'] as const)('aceita sobrenome ou nome próprio de %s como destino obrigatório', (recurso) => {
+    for (const caminhoDestino of ['name[0].family', 'name[0].given[0]']) {
+      const config = structuredClone(CONFIG_INICIAL_SINTETICA);
+      const regra = config.mapeamentos.find((map) => map.recurso === recurso)?.toFHIR
+        .find((item) => item.caminhoDestino === 'name[0].text');
+      expect(regra).toBeDefined();
+      regra!.caminhoDestino = caminhoDestino;
+      expect(avaliarPendenciasRecurso(config, recurso, 'LEGADO_PARA_FHIR').pendentes).toEqual([]);
+      regra!.obrigatorio = false;
+      expect(avaliarPendenciasRecurso(config, recurso, 'LEGADO_PARA_FHIR').pendentes)
+        .toEqual([expect.objectContaining({ rotulo: 'Nome completo' })]);
+    }
+  });
+
+  it.each([
+    'valueString', 'valueBoolean', 'valueInteger', 'valueCodeableConcept.text',
+    'valueCodeableConcept.coding[0].code', 'valueCodeableConcept.coding[0]',
+  ])('aceita %s para o resultado e detecta outra variante simultânea', (caminhoDestino) => {
+    const config = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const observation = config.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
+    observation.toFHIR = observation.toFHIR.filter((regra) => !regra.caminhoDestino.startsWith('valueQuantity.'));
+    observation.toFHIR.push({
+      caminhoDestino,
+      tipoConversao: 'DIRETA',
+      caminhoOrigem: '$.resultado',
+      parametroConversao: null,
+      obrigatorio: true,
+    });
+    expect(coletarErrosSaidaFhirConfig(config)).toEqual([]);
+    observation.toFHIR.push({
+      caminhoDestino: 'valueQuantity.value',
+      tipoConversao: 'DIRETA',
+      caminhoOrigem: '$.valorNumerico',
+      parametroConversao: null,
+      obrigatorio: false,
+    });
+    expect(coletarErrosSaidaFhirConfig(config)).toEqual([
+      expect.objectContaining({
+        motivo: expect.stringContaining('Observation.value[x] permite apenas uma variante'),
+        severidade: 'ERRO',
+      }),
+    ]);
+  });
+
+  it.each([
+    ['ServiceRequest', 'status', 'on-hold'],
+    ['ServiceRequest', 'intent', 'order'],
+    ['Observation', 'status', 'final'],
+    ['DiagnosticReport', 'status', 'appended'],
+    ['Specimen', 'status', 'unsatisfactory'],
+    ['Patient', 'gender', 'other'],
+  ] as const)('valida o ValueSet Required de %s.%s', (recurso, caminhoDestino, codigoValido) => {
+    const destino = { recurso, caminhoDestino };
+    for (const codigoInvalido of ['B', ` ${codigoValido}`]) {
+      expect(diagnosticarAderenciaRegraFhirR4({
+        ...destino, tipoConversao: 'CONSTANTE', parametroConversao: codigoInvalido,
+      })).toEqual([expect.stringContaining('ValueSet R4')]);
+    }
+    expect(diagnosticarAderenciaRegraFhirR4({
+      ...destino, tipoConversao: 'CONSTANTE', parametroConversao: codigoValido,
+    })).toEqual([]);
+    expect(diagnosticarAderenciaRegraFhirR4({
+      ...destino, tipoConversao: 'DOMINIO', codigosDominio: [codigoValido, 'B'],
+    })).toEqual([expect.stringContaining('"B"')]);
+  });
+
+  it.each([
+    ['Patient', 'active', 'boolean'],
+    ['Observation', 'valueBoolean', 'boolean'],
+    ['Observation', 'valueQuantity.value', 'decimal'],
+    ['Observation', 'valueInteger', 'integer'],
+    ['Observation', 'valueCodeableConcept.coding[0]', 'objeto'],
+  ] as const)('detecta CONSTANTE textual em %s.%s', (recurso, caminhoDestino, tipo) => {
+    expect(diagnosticarAderenciaRegraFhirR4({
+      recurso, caminhoDestino, tipoConversao: 'CONSTANTE', parametroConversao: '1',
+    })).toEqual([expect.stringContaining(tipo)]);
   });
 
   it('Observation.code é satisfeito por code.text sem exigir code.coding[0].code', () => {
