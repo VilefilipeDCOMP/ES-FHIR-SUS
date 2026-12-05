@@ -16,6 +16,7 @@ import { mappingGateway, SemConfigAtivaError } from '../services/mappingGateway'
 import { criarMockMappingApi } from '../services/mockMappingApi';
 import { MAPEAMENTO_BASICO_TESTE } from '../test/mapeamentoBasico';
 import type { MapeamentoConfig } from '../types/domain';
+import type { ResultadoOperacao } from '../types/ui';
 
 function criarAuthHttpParaTeste(): AuthGateway {
   return {
@@ -1655,5 +1656,70 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(status.getByText(/Falha ao buscar configuração ativa \(HTTP 503\)/i)).toBeInTheDocument();
     expect(status.getByText('Editor desatualizado')).toBeInTheDocument();
     expect(screen.getByText(/8 conexões ativas/i)).toBeInTheDocument();
+  });
+
+  it('preserva edições no rascunho e mantém isDirty quando uma edição ocorre durante salvamento pendente', async () => {
+    type ResultadoSalvar = ResultadoOperacao & { configConfirmada?: MapeamentoConfig };
+    let resolverSave!: (res: ResultadoSalvar) => void;
+    const salvarSpy = vi
+      .spyOn(mappingGateway, 'salvarConfiguracao')
+      .mockImplementation(
+        () =>
+          new Promise<ResultadoSalvar>((resolve) => {
+            resolverSave = resolve;
+          })
+      );
+
+    render(<App />);
+    await screen.findByText(/8 conexões ativas/i);
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapeamento' }));
+    await waitFor(() => expect(salvarSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: 'Salvar mapeamento' })).toBeDisabled();
+
+    const chamadaSave = salvarSpy.mock.calls[0];
+    if (!chamadaSave) throw new Error('salvarConfiguracao não foi chamada');
+    const configSubmetida = structuredClone(chamadaSave[0]);
+
+    // Edita o rascunho enquanto o POST /api/config ainda está pendente
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    fireEvent.click(screen.getByRole('button', { name: /CLINICA_DEMO/i }));
+    const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    fireEvent.change(drawer.getByRole('textbox', { name: 'Valor constante' }), {
+      target: { value: 'CLINICA_ATUALIZADA_EM_VOO' },
+    });
+    fireEvent.click(drawer.getByRole('button', { name: 'Aplicar regra' }));
+
+    expect(screen.getByRole('button', { name: /CLINICA_ATUALIZADA_EM_VOO/i })).toBeInTheDocument();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+
+    // Abre outra regra no RuleDrawer antes de o POST resolver
+    fireEvent.click(screen.getByRole('button', { name: /Copiar valor.*intencaoPedido/i }));
+    expect(screen.getByRole('complementary', { name: 'Regras de transformação' })).toBeInTheDocument();
+
+    await act(async () => {
+      resolverSave({
+        acao: 'SALVAR',
+        sucesso: true,
+        timestamp: '2026-12-04T21:20:00-03:00',
+        mensagemResumo: 'Configuração salva com sucesso.',
+        erros: [],
+        avisos: [],
+        configConfirmada: configSubmetida,
+      });
+    });
+
+    await screen.findByText('Configuração salva com sucesso.');
+    expect(screen.getByRole('button', { name: 'Salvar mapeamento' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /CLINICA_ATUALIZADA_EM_VOO/i })).toBeInTheDocument();
+    expect(screen.getByText('Rascunho (alterações não salvas)')).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Regras de transformação' })).toBeInTheDocument();
+
+    // Descartar alterações deve voltar para a configuração confirmada pelo servidor
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByRole('button', { name: /CLINICA_DEMO/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /CLINICA_ATUALIZADA_EM_VOO/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Rascunho sincronizado')).toBeInTheDocument();
   });
 });
