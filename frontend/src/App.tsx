@@ -328,7 +328,10 @@ function AuthenticatedWorkspace({
             <button
               type="button"
               disabled={ws.carregando}
-              onClick={ws.recarregarConfiguracaoAtiva}
+              onClick={() => {
+                setEdicaoAtual(null);
+                void ws.recarregarConfiguracaoAtiva();
+              }}
               className="mapping-button border-amber-400 bg-white text-amber-950 hover:bg-amber-100"
             >
               Recarregar do servidor

@@ -1914,4 +1914,79 @@ describe('Integração de Workspace (App.tsx)', () => {
     expect(gatewayCustom.salvarConfiguracao).not.toHaveBeenCalled();
     expect(result.current.resultadoOperacao?.sucesso).toBe(false);
   });
+
+  it('limpa a regra em edição no RuleDrawer ao clicar em Recarregar do servidor após falha na recarga pós-reativação', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ usuario: 'editor', papel: 'EDITOR' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf-editor-p2' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ versao: 2, conteudo: fixtureMvp }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    render(<App auth={criarAuthHttpParaTeste()} gateway={httpMappingApi} />);
+    fireEvent.change(screen.getByLabelText('Usuário'), { target: { value: 'editor' } });
+    fireEvent.change(screen.getByLabelText('Senha'), { target: { value: 'senha-editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByText(/8 conexões ativas/i);
+
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            versao: 1,
+            ativa: true,
+            validada: true,
+            criadoEm: '2026-12-01T10:00:00',
+            criadoPor: 'editor',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reativar versão' }));
+    const modal = within(screen.getByRole('dialog', { name: 'Reativar versão histórica' }));
+    fireEvent.change(modal.getByLabelText('Número da versão'), { target: { value: '1' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Confirmar reativação' }));
+
+    await screen.findByRole('alert');
+
+    // Abre uma regra no RuleDrawer enquanto o editor está desatualizado
+    fireEvent.click(screen.getByRole('button', { name: 'FHIR → Legado' }));
+    fireEvent.click(screen.getByRole('button', { name: /CLINICA_DEMO/i }));
+    const drawer = within(screen.getByRole('complementary', { name: 'Regras de transformação' }));
+    expect(drawer.getByRole('textbox', { name: 'Valor constante' })).toHaveValue('CLINICA_DEMO');
+
+    const conteudoReativado = fixtureMvp.replace('CLINICA_DEMO', 'CLINICA_REATIVADA_SERVIDOR');
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          versao: 1,
+          conteudo: conteudoReativado,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recarregar do servidor' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole('complementary', { name: 'Regras de transformação' })
+    ).not.toBeInTheDocument();
+    expect(await screen.findByText('Configuração ativa recarregada do servidor.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /CLINICA_REATIVADA_SERVIDOR/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /CLINICA_DEMO/i })).not.toBeInTheDocument();
+  });
 });
