@@ -939,13 +939,19 @@ export function useMappingWorkspace(
         });
         return;
       }
+      const snapshotSubmetido = JSON.stringify(canonica);
       const res = await gateway.salvarConfiguracao(canonica);
       if (res.sucesso) {
         const confirmada = serializarConfigParaContrato(
           res.configConfirmada ?? canonica
         );
         setActiveConfig(structuredClone(confirmada));
-        setDraftConfig(structuredClone(confirmada));
+        // Preserva edições feitas no rascunho enquanto o POST estava em andamento.
+        setDraftConfig((prevDraft) =>
+          JSON.stringify(serializarConfigParaContrato(prevDraft)) === snapshotSubmetido
+            ? structuredClone(confirmada)
+            : prevDraft
+        );
         setEstadoConexao('SINCRONIZADO');
       }
       setResultadoOperacao(res);
