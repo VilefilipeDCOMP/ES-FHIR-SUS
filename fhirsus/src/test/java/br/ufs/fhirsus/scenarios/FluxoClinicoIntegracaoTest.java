@@ -1,17 +1,25 @@
 package br.ufs.fhirsus.scenarios;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabClientProperties;
+import br.ufs.fhirsus.config.service.ConfigService;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -21,6 +29,7 @@ import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 class FluxoClinicoIntegracaoTest {
 
@@ -35,6 +44,9 @@ class FluxoClinicoIntegracaoTest {
     private LabClientProperties laboratorio;
 
     @Autowired
+    private ConfigService configuracao;
+
+    @Autowired
     private ValidadorFhir validador;
 
     private final HttpClient cliente = HttpClient.newHttpClient();
@@ -43,11 +55,39 @@ class FluxoClinicoIntegracaoTest {
     @BeforeEach
     void configurarLaboratorioNaPortaDoServidor() {
         laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        configuracao.salvar(ConfiguracaoSinteticaTeste.conteudoLegado());
     }
 
     @Test
     void deveEntregarBundleValidoDepoisDeConsultarLaboratorio() throws Exception {
         verificarBundleFinal(enviarPedido(pedido(carregarPedidoValido()).build()));
+    }
+
+    @Test
+    void deveRegistrarEtapasSemExporConteudoClinico(CapturedOutput logs) throws Exception {
+        String payload = carregarPedidoValido()
+                .replace("PED-001", "pedido-sintetico-privado")
+                .replace("PAC-001", "paciente-sintetico-privado");
+
+        HttpResponse<String> sucesso = enviarPedido(pedido(payload).build());
+        HttpServer labComErro = iniciarLaboratorioComErro(500, 0);
+        HttpResponse<String> falha;
+        try {
+            laboratorio.setBaseUrl("http://127.0.0.1:" + labComErro.getAddress().getPort());
+            falha = enviarPedido(pedido(payload).build());
+        } finally {
+            labComErro.stop(0);
+            laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        }
+
+        assertThat(sucesso.statusCode()).isEqualTo(200);
+        assertThat(sucesso.body()).contains("pedido-sintetico-privado", "paciente-sintetico-privado", "99 mg/dL");
+        verificarOperationOutcome(falha, 502);
+        assertThat(logs.getAll())
+                .contains("Entrada validada", "Conversao concluida", "RESPOSTA RECEBIDA DO LAB")
+                .doesNotContain("pedido-sintetico-privado", "paciente-sintetico-privado",
+                        "EXAME-001", "LAB-", "99 mg/dL", REFERENCIA_PEDIDO, REFERENCIA_PACIENTE,
+                        "codigo_pedido", "numero_protocolo_lab");
     }
 
     @Test
@@ -71,10 +111,80 @@ class FluxoClinicoIntegracaoTest {
     @Test
     void deveResponderComErroQuandoLaboratorioFalharEProcessarProximoPedido() throws Exception {
         String payload = carregarPedidoValido();
-        HttpResponse<String> erro = enviarPedido(pedido(payload)
-                .header("X-Simular-Falha-Lab", "true").build());
+        HttpServer labComErro = iniciarLaboratorioComErro(500, 0);
+        HttpResponse<String> erro;
+        try {
+            laboratorio.setBaseUrl("http://127.0.0.1:" + labComErro.getAddress().getPort());
+            erro = enviarPedido(pedido(payload).build());
+        } finally {
+            labComErro.stop(0);
+            laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        }
         verificarBundleFinal(enviarPedido(pedido(payload).build()));
         verificarOperationOutcome(erro, 502);
+    }
+
+    @Test
+    void deveResponder502OperationOutcomeQuandoLaboratorioRetornarPayloadNaoJson() throws Exception {
+        HttpServer labInvalido = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        labInvalido.createContext("/pedidos", exchange -> {
+            byte[] bytes = "<html>Erro inesperado</html>".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/html");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        labInvalido.start();
+
+        try {
+            laboratorio.setBaseUrl("http://127.0.0.1:" + labInvalido.getAddress().getPort() + "/");
+            HttpResponse<String> resposta = enviarPedido(pedido(carregarPedidoValido()).build());
+            verificarOperationOutcome(resposta, 502);
+            JsonNode outcome = json.readTree(resposta.body());
+            assertThat(outcome.at("/issue/0/code").asText()).isEqualTo("transient");
+        } finally {
+            labInvalido.stop(0);
+            laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        }
+    }
+
+    @Test
+    void deveRecuperarCom200AposTimeoutDoLaboratorio() throws Exception {
+        int timeoutOriginal = laboratorio.getTimeoutMs();
+        HttpServer labLento = iniciarLaboratorioComErro(500, 700);
+        HttpResponse<String> erro;
+        try {
+            laboratorio.setTimeoutMs(200);
+            laboratorio.setBaseUrl("http://127.0.0.1:" + labLento.getAddress().getPort());
+            erro = enviarPedido(pedido(carregarPedidoValido()).build());
+        } finally {
+            labLento.stop(0);
+            laboratorio.setTimeoutMs(timeoutOriginal);
+            laboratorio.setBaseUrl(urlLocal() + "/mock/lab");
+        }
+        verificarOperationOutcome(erro, 504);
+        verificarBundleFinal(enviarPedido(pedido(carregarPedidoValido()).build()));
+    }
+
+    private HttpServer iniciarLaboratorioComErro(int status, long atrasoMs) throws IOException {
+        HttpServer servidor = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        servidor.createContext("/pedidos", exchange -> {
+            if (atrasoMs > 0) {
+                try {
+                    Thread.sleep(atrasoMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            byte[] corpo = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, corpo.length);
+            try (OutputStream resposta = exchange.getResponseBody()) {
+                resposta.write(corpo);
+            }
+        });
+        servidor.start();
+        return servidor;
     }
 
     private String urlLocal() {

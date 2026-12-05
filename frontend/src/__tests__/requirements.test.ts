@@ -1,23 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FHIR_CATALOG } from '../data/fhirCatalog';
-import {
-  CONFIG_INICIAL_SINTETICA,
-  EXEMPLO_LEGADO_SINTETICO,
-  EXEMPLOS_FHIR_SINTETICOS,
-} from '../data/syntheticExamples';
+import { OBSERVATION_FHIR_GUIA, OBSERVATION_LEGADO_GUIA } from '../data/mappingGuideObservation';
+import { CONFIG_INICIAL_SINTETICA, EXEMPLOS_SINTETICOS } from '../data/syntheticExamples';
 import { httpMappingApi } from '../services/httpMappingApi';
 import { criarMockMappingApi } from '../services/mockMappingApi';
+import { MAPEAMENTO_BASICO_TESTE } from '../test/mapeamentoBasico';
 import type { MapeamentoConfig } from '../types/domain';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
 import {
+  extrairCamposSimples,
   importarArquivoConfig,
   MAX_JSON_BYTES,
   validarEProcessarJsonTexto,
 } from '../utils/jsonIngest';
 import {
+  analisarCaminhoDestino,
+  analisarCaminhoOrigem,
   avaliarPendenciasRecurso,
+  caminhoFhirAtendeRequisito,
+  coletarErrosSaidaFhirConfig,
   criarTabelaInversa,
   detectarChavesDuplicadas,
+  diagnosticarAderenciaRegraFhirR4,
   listarReferenciasDominio,
   renomearDominioNaConfig,
   serializarRegraParaContrato,
@@ -30,7 +34,7 @@ afterEach(() => {
 });
 
 describe('1. Validação estrutural e semântica (ConfigValidator / CT-03 — RF011/RF012/RF013)', () => {
-  it('rejeita payloads malformados, tipos incompatíveis (TRANSFORMACAO/EXPRESSAO) e conflitos de destino', () => {
+  it('rejeita payloads malformados, tipos desconhecidos e conflitos de destino', () => {
     const casos: Array<{ nome: string; payload: unknown }> = [
       {
         nome: 'recurso inexistente ("Invented")',
@@ -93,7 +97,7 @@ describe('1. Validação estrutural e semântica (ConfigValidator / CT-03 — RF
         },
       },
       {
-        nome: 'tipoConversao TRANSFORMACAO fora do recorte P3',
+        nome: 'tipoConversao desconhecido',
         payload: {
           mapeamentos: [
             {
@@ -103,7 +107,7 @@ describe('1. Validação estrutural e semântica (ConfigValidator / CT-03 — RF
                 {
                   caminhoOrigem: '$.dataNasc',
                   caminhoDestino: 'birthDate',
-                  tipoConversao: 'TRANSFORMACAO',
+                  tipoConversao: 'FUNCAO',
                   parametroConversao: 'yyyy-MM-dd',
                   obrigatorio: true,
                 },
@@ -168,6 +172,207 @@ describe('1. Validação estrutural e semântica (ConfigValidator / CT-03 — RF
 });
 
 describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3)', () => {
+  it('valida os oito recursos da fixture do MVP e preserva regras avançadas e condições', () => {
+    const original = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const validacao = validarConfiguracaoDesconhecida(original, FHIR_CATALOG);
+    expect(validacao.ok).toBe(true);
+    expect(validacao.avisos).toEqual([]);
+    expect(validacao.config).toEqual(original);
+    expect(validacao.config?.mapeamentos).toHaveLength(8);
+    expect(coletarErrosSaidaFhirConfig(original, FHIR_CATALOG, 'ServiceRequest')).toEqual([]);
+    for (const { recurso } of original.mapeamentos) {
+      const resumo = avaliarPendenciasRecurso(original, recurso, 'LEGADO_PARA_FHIR');
+      expect(resumo.total).toBeGreaterThan(0);
+      expect(resumo.pendentes, recurso).toEqual([]);
+    }
+  });
+
+  it('exige destinos explícitos e normaliza índices de lista', () => {
+    const pacienteDoPedido = FHIR_CATALOG.ServiceRequest.requisitos.find(({ rotulo }) => rotulo === 'Paciente')!;
+    expect(caminhoFhirAtendeRequisito('subject.reference', pacienteDoPedido)).toBe(true);
+    expect(caminhoFhirAtendeRequisito('subject', pacienteDoPedido)).toBe(true);
+    expect(caminhoFhirAtendeRequisito('subject.reference.extra', pacienteDoPedido)).toBe(false);
+    expect(caminhoFhirAtendeRequisito('subject.reference[0]', pacienteDoPedido)).toBe(false);
+    expect(caminhoFhirAtendeRequisito('subjectText.reference', pacienteDoPedido)).toBe(false);
+    expect(caminhoFhirAtendeRequisito('subject[*].reference', pacienteDoPedido)).toBe(false);
+
+    const codigo = FHIR_CATALOG.Observation.requisitos.find(({ caminhosAceitos }) =>
+      caminhosAceitos.includes('code.coding[0].code')
+    )!;
+    expect(caminhoFhirAtendeRequisito('code.coding[1].code', codigo)).toBe(true);
+    expect(caminhoFhirAtendeRequisito('code.coding[0].system', codigo)).toBe(false);
+    expect(caminhoFhirAtendeRequisito('code', codigo)).toBe(true);
+  });
+
+  it.each(['Patient', 'Practitioner'] as const)('aceita sobrenome ou nome próprio de %s como destino obrigatório', (recurso) => {
+    for (const caminhoDestino of ['name[0].family', 'name[0].given[0]']) {
+      const config = structuredClone(CONFIG_INICIAL_SINTETICA);
+      const regra = config.mapeamentos.find((map) => map.recurso === recurso)?.toFHIR
+        .find((item) => item.caminhoDestino === 'name[0].text');
+      expect(regra).toBeDefined();
+      regra!.caminhoDestino = caminhoDestino;
+      expect(avaliarPendenciasRecurso(config, recurso, 'LEGADO_PARA_FHIR').pendentes).toEqual([]);
+      regra!.obrigatorio = false;
+      expect(avaliarPendenciasRecurso(config, recurso, 'LEGADO_PARA_FHIR').pendentes)
+        .toEqual([expect.objectContaining({ rotulo: 'Nome completo' })]);
+    }
+  });
+
+  it.each([
+    'valueString', 'valueBoolean', 'valueInteger', 'valueCodeableConcept.text',
+    'valueCodeableConcept.coding[0].code', 'valueCodeableConcept.coding[0]',
+  ])('aceita %s para o resultado e emite apenas aviso não bloqueante quando combinada com variante opcional', (caminhoDestino) => {
+    const config = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const observation = config.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
+    observation.toFHIR = observation.toFHIR.filter((regra) => !regra.caminhoDestino.startsWith('valueQuantity.'));
+    observation.toFHIR.push({
+      caminhoDestino,
+      tipoConversao: 'DIRETA',
+      caminhoOrigem: '$.resultado',
+      parametroConversao: null,
+      obrigatorio: true,
+    });
+    expect(coletarErrosSaidaFhirConfig(config)).toEqual([]);
+    observation.toFHIR.push({
+      caminhoDestino: 'valueQuantity.value',
+      tipoConversao: 'DIRETA',
+      caminhoOrigem: '$.valorNumerico',
+      parametroConversao: null,
+      obrigatorio: false,
+    });
+    expect(coletarErrosSaidaFhirConfig(config)).toEqual([]);
+    const resumo = avaliarPendenciasRecurso(config, 'Observation', 'LEGADO_PARA_FHIR');
+    expect(resumo.pendentes).toEqual([]);
+    expect(resumo.errosUx).toEqual([]);
+    expect(resumo.avisosUx).toEqual([
+      expect.objectContaining({
+        motivo: expect.stringContaining('Observation.value[x] permite apenas uma variante'),
+        severidade: 'AVISO',
+      }),
+    ]);
+  });
+
+  it('não bloqueia valueQuantity.value e valueString mutuamente exclusivos com condição ou expressão JSONata', () => {
+    const config = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const observation = config.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
+    observation.toFHIR = observation.toFHIR.filter((regra) => !regra.caminhoDestino.startsWith('valueQuantity.'));
+    observation.toFHIR.push(
+      {
+        caminhoDestino: 'valueQuantity.value',
+        tipoConversao: 'EXPRESSAO',
+        caminhoOrigem: '$.resultadoNumerico',
+        parametroConversao: '$exists(resultadoNumerico) ? $number(resultadoNumerico) : null',
+        obrigatorio: true,
+        condicaoObrigatoriedade: '$exists(resultadoNumerico)',
+      },
+      {
+        caminhoDestino: 'valueString',
+        tipoConversao: 'DIRETA',
+        caminhoOrigem: '$.resultadoTexto',
+        parametroConversao: null,
+        obrigatorio: true,
+        condicaoObrigatoriedade: '$exists(resultadoTexto)',
+      }
+    );
+
+    expect(coletarErrosSaidaFhirConfig(config)).toEqual([]);
+    const resumo = avaliarPendenciasRecurso(config, 'Observation', 'LEGADO_PARA_FHIR');
+    expect(resumo.pendentes).toEqual([]);
+    expect(resumo.errosUx).toEqual([]);
+    expect(resumo.avisosUx).toEqual([
+      expect.objectContaining({
+        motivo: expect.stringContaining('Observation.value[x] permite apenas uma variante'),
+        severidade: 'AVISO',
+      }),
+    ]);
+  });
+
+  it('bloqueia quando múltiplas variantes Observation.value[x] são sempre populadas simultaneamente', () => {
+    const configUnconditional = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const obsUnconditional = configUnconditional.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
+    obsUnconditional.toFHIR = obsUnconditional.toFHIR.filter((regra) => !regra.caminhoDestino.startsWith('valueQuantity.'));
+    obsUnconditional.toFHIR.push(
+      {
+        caminhoDestino: 'valueQuantity.value',
+        tipoConversao: 'DIRETA',
+        caminhoOrigem: '$.valorNumerico',
+        parametroConversao: null,
+        obrigatorio: true,
+      },
+      {
+        caminhoDestino: 'valueString',
+        tipoConversao: 'DIRETA',
+        caminhoOrigem: '$.resultadoTexto',
+        parametroConversao: null,
+        obrigatorio: true,
+      }
+    );
+    expect(coletarErrosSaidaFhirConfig(configUnconditional)).toEqual([
+      expect.objectContaining({
+        motivo: expect.stringContaining('Observation.value[x] permite apenas uma variante'),
+        severidade: 'ERRO',
+      }),
+    ]);
+
+    const configConstantes = structuredClone(CONFIG_INICIAL_SINTETICA);
+    const obsConstantes = configConstantes.mapeamentos.find(({ recurso }) => recurso === 'Observation')!;
+    obsConstantes.toFHIR = obsConstantes.toFHIR.filter((regra) => !regra.caminhoDestino.startsWith('valueQuantity.'));
+    obsConstantes.toFHIR.push(
+      {
+        caminhoDestino: 'valueQuantity.unit',
+        tipoConversao: 'CONSTANTE',
+        parametroConversao: 'mg/dL',
+        obrigatorio: false,
+      },
+      {
+        caminhoDestino: 'valueString',
+        tipoConversao: 'CONSTANTE',
+        parametroConversao: 'positivo',
+        obrigatorio: true,
+      }
+    );
+    expect(coletarErrosSaidaFhirConfig(configConstantes)).toEqual([
+      expect.objectContaining({
+        motivo: expect.stringContaining('Observation.value[x] permite apenas uma variante'),
+        severidade: 'ERRO',
+      }),
+    ]);
+  });
+
+  it.each([
+    ['ServiceRequest', 'status', 'on-hold'],
+    ['ServiceRequest', 'intent', 'order'],
+    ['Observation', 'status', 'final'],
+    ['DiagnosticReport', 'status', 'appended'],
+    ['Specimen', 'status', 'unsatisfactory'],
+    ['Patient', 'gender', 'other'],
+  ] as const)('valida o ValueSet Required de %s.%s', (recurso, caminhoDestino, codigoValido) => {
+    const destino = { recurso, caminhoDestino };
+    for (const codigoInvalido of ['B', ` ${codigoValido}`]) {
+      expect(diagnosticarAderenciaRegraFhirR4({
+        ...destino, tipoConversao: 'CONSTANTE', parametroConversao: codigoInvalido,
+      })).toEqual([expect.stringContaining('ValueSet R4')]);
+    }
+    expect(diagnosticarAderenciaRegraFhirR4({
+      ...destino, tipoConversao: 'CONSTANTE', parametroConversao: codigoValido,
+    })).toEqual([]);
+    expect(diagnosticarAderenciaRegraFhirR4({
+      ...destino, tipoConversao: 'DOMINIO', codigosDominio: [codigoValido, 'B'],
+    })).toEqual([expect.stringContaining('"B"')]);
+  });
+
+  it.each([
+    ['Patient', 'active', 'boolean'],
+    ['Observation', 'valueBoolean', 'boolean'],
+    ['Observation', 'valueQuantity.value', 'decimal'],
+    ['Observation', 'valueInteger', 'integer'],
+    ['Observation', 'valueCodeableConcept.coding[0]', 'objeto'],
+  ] as const)('detecta CONSTANTE textual em %s.%s', (recurso, caminhoDestino, tipo) => {
+    expect(diagnosticarAderenciaRegraFhirR4({
+      recurso, caminhoDestino, tipoConversao: 'CONSTANTE', parametroConversao: '1',
+    })).toEqual([expect.stringContaining(tipo)]);
+  });
+
   it('Observation.code é satisfeito por code.text sem exigir code.coding[0].code', () => {
     const cfg: MapeamentoConfig = {
       mapeamentos: [
@@ -175,6 +380,19 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
           recurso: 'Observation',
           toLegado: [],
           toFHIR: [
+            {
+              caminhoDestino: 'resourceType',
+              tipoConversao: 'CONSTANTE',
+              parametroConversao: 'Observation',
+              obrigatorio: true,
+            },
+            {
+              caminhoOrigem: '$.resultado',
+              caminhoDestino: 'valueQuantity.value',
+              tipoConversao: 'EXPRESSAO',
+              parametroConversao: '$valor',
+              obrigatorio: true,
+            },
             {
               caminhoOrigem: '$.situacao',
               caminhoDestino: 'status',
@@ -198,8 +416,7 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
     const resumo = avaliarPendenciasRecurso(
       cfg,
       'Observation',
-      'LEGADO_PARA_FHIR',
-      FHIR_CATALOG.Observation
+      'LEGADO_PARA_FHIR'
     );
     expect(resumo.pendentes).toHaveLength(0);
     expect(resumo.mapeados).toBe(resumo.total);
@@ -229,12 +446,12 @@ describe('2. Obrigatoriedades FHIR R4 e serialização de tipos (Cenários 2 e 3
 
 describe('3. Mock fail-closed alinhado ao MotorConversao', () => {
   it('rejeita conversão com MAPEAMENTO_INEXISTENTE quando sentido está vazio ([])', async () => {
-    const mock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const mock = criarMockMappingApi(MAPEAMENTO_BASICO_TESTE);
     const res = await mock.testarConversao({
-      config: CONFIG_INICIAL_SINTETICA, // ServiceRequest.toFHIR é []
+      config: MAPEAMENTO_BASICO_TESTE,
       recurso: 'ServiceRequest',
       sentido: 'LEGADO_PARA_FHIR',
-      exemploJson: EXEMPLO_LEGADO_SINTETICO,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.legado,
     });
 
     expect(res.sucesso).toBe(false);
@@ -275,14 +492,14 @@ describe('3. Mock fail-closed alinhado ao MotorConversao', () => {
   });
 
   it('converte ServiceRequest.toLegado (FHIR_PARA_LEGADO) e Observation.toFHIR (LEGADO_PARA_FHIR) com DIRETA, DOMINIO e CONSTANTE', async () => {
-    const mock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const mock = criarMockMappingApi(MAPEAMENTO_BASICO_TESTE);
 
     // 1. ServiceRequest FHIR -> Legado
     const resToLegado = await mock.testarConversao({
-      config: CONFIG_INICIAL_SINTETICA,
+      config: MAPEAMENTO_BASICO_TESTE,
       recurso: 'ServiceRequest',
       sentido: 'FHIR_PARA_LEGADO',
-      exemploJson: EXEMPLOS_FHIR_SINTETICOS.ServiceRequest!,
+      exemploJson: EXEMPLOS_SINTETICOS.ServiceRequest.fhir,
     });
     expect(resToLegado.sucesso).toBe(true);
     expect(resToLegado.payloadSaida).toEqual({
@@ -293,37 +510,23 @@ describe('3. Mock fail-closed alinhado ao MotorConversao', () => {
 
     // 2. Observation Legado -> FHIR (preserva tipo numérico 92.4 em DIRETA)
     const resToFhir = await mock.testarConversao({
-      config: CONFIG_INICIAL_SINTETICA,
+      config: MAPEAMENTO_BASICO_TESTE,
       recurso: 'Observation',
       sentido: 'LEGADO_PARA_FHIR',
-      exemploJson: EXEMPLO_LEGADO_SINTETICO,
+      exemploJson: OBSERVATION_LEGADO_GUIA,
     });
     expect(resToFhir.sucesso).toBe(true);
-    expect(resToFhir.payloadSaida).toEqual({
-      resourceType: 'Observation',
-      code: {
-        coding: [
-          {
-            system: 'https://clinica.example/codigos/exames',
-            code: 'EXAME-001',
-          },
-        ],
-      },
-      status: 'final',
-      valueQuantity: {
-        value: 92.4,
-      },
-    });
+    expect(resToFhir.payloadSaida).toEqual(OBSERVATION_FHIR_GUIA);
   });
 
   it('rejeita propriedades herdadas do protótipo (ex.: toString, constructor) não cadastradas na tabela', async () => {
-    const mock = criarMockMappingApi(CONFIG_INICIAL_SINTETICA);
+    const mock = criarMockMappingApi(MAPEAMENTO_BASICO_TESTE);
     const res = await mock.testarConversao({
-      config: CONFIG_INICIAL_SINTETICA,
+      config: MAPEAMENTO_BASICO_TESTE,
       recurso: 'Observation',
       sentido: 'LEGADO_PARA_FHIR',
       exemploJson: {
-        ...EXEMPLO_LEGADO_SINTETICO,
+        ...OBSERVATION_LEGADO_GUIA,
         situacao: 'toString',
       },
     });
@@ -331,6 +534,34 @@ describe('3. Mock fail-closed alinhado ao MotorConversao', () => {
     expect(res.sucesso).toBe(false);
     expect(res.payloadSaida).toBeUndefined();
     expect(res.erros.some((e) => e.motivo.includes('toString'))).toBe(true);
+  });
+
+  it('validarConfiguracao no modo mock reporta pendências FHIR apenas quando toFHIR tem regras', async () => {
+    const mock = criarMockMappingApi(MAPEAMENTO_BASICO_TESTE);
+    const configComPendencia = {
+      ...MAPEAMENTO_BASICO_TESTE,
+      mapeamentos: MAPEAMENTO_BASICO_TESTE.mapeamentos.map((m) =>
+        m.recurso === 'ServiceRequest'
+          ? {
+              ...m,
+              toFHIR: [
+                {
+                  caminhoDestino: 'resourceType',
+                  tipoConversao: 'CONSTANTE' as const,
+                  parametroConversao: 'ServiceRequest',
+                  obrigatorio: true,
+                },
+              ],
+            }
+          : m
+      ),
+    };
+
+    const resComPendencia = await mock.validarConfiguracao(configComPendencia);
+    expect(resComPendencia.avisos.some((a) => a.local.startsWith('ServiceRequest.toFHIR'))).toBe(true);
+
+    const resVazio = await mock.validarConfiguracao(MAPEAMENTO_BASICO_TESTE);
+    expect(resVazio.avisos.some((a) => a.local.startsWith('ServiceRequest.toFHIR'))).toBe(false);
   });
 });
 
@@ -363,8 +594,8 @@ describe('4. Adapter HTTP e contrato CT-04 (Cenário 6 e Cenário 7)', () => {
           mensagem: 'Configuração inválida',
           detalhes: [
             {
-              caminho: 'mapeamentos[1].toFHIR[2].parametroConversao',
-              mensagem: 'domínio inexistente: exames_lab_para_clinica',
+              caminho: 'mapeamentos[6].toFHIR[1].parametroConversao',
+              mensagem: 'domínio inexistente: codigos_exames',
             },
           ],
         }),
@@ -374,13 +605,13 @@ describe('4. Adapter HTTP e contrato CT-04 (Cenário 6 e Cenário 7)', () => {
 
     const res = await httpMappingApi.salvarConfiguracao(CONFIG_INICIAL_SINTETICA);
     expect(res.sucesso).toBe(false);
-    expect(res.erros[0]!.local).toBe('mapeamentos[1].toFHIR[2].parametroConversao');
+    expect(res.erros[0]!.local).toBe('mapeamentos[6].toFHIR[1].parametroConversao');
     expect(res.erros[0]!.alvo).toEqual({
       recurso: 'Observation',
       sentido: 'LEGADO_PARA_FHIR',
-      indiceRegra: 2,
+      indiceRegra: 1,
       caminhoDestino: 'code.coding[0].code',
-      nomeDominio: 'exames_lab_para_clinica',
+      nomeDominio: 'codigos_exames',
     });
   });
 });
@@ -395,12 +626,47 @@ describe('5. Ingestão de JSON (UC-02) e Importação JSON/YAML (UC-04 / Cenári
 
   it('processa JSON válido extraindo caminhos com índices [0]', () => {
     const res = validarEProcessarJsonTexto(
-      JSON.stringify(EXEMPLOS_FHIR_SINTETICOS.ServiceRequest),
+      JSON.stringify(EXEMPLOS_SINTETICOS.ServiceRequest.fhir),
       'exemplo_fhir.json'
     );
     expect(res.sucesso).toBe(true);
     expect(res.campos.some((c) => c.caminho === 'identifier[0].value')).toBe(true);
     expect(res.campos.some((c) => c.caminho === 'code.coding[0].code')).toBe(true);
+  });
+
+  it('trata arrays aninhados em extrairCamposSimples sem gerar caminhos inválidos', () => {
+    const avisos: Array<{ local: string; motivo: string; severidade: 'ERRO' | 'AVISO' }> = [];
+    const campos = extrairCamposSimples(
+      {
+        matriz: [[1, 2]],
+        matrizObjetos: [[{ codigo: 'ABC' }]],
+        matrizVazia: [[]],
+      },
+      '',
+      avisos
+    );
+
+    expect(campos).toEqual([
+      {
+        caminho: 'matriz[0][0]',
+        caminhoJsonPath: '$.matriz[0][0]',
+        valorExemplo: '1',
+        tipo: 'number',
+      },
+      {
+        caminho: 'matrizObjetos[0][0].codigo',
+        caminhoJsonPath: '$.matrizObjetos[0][0].codigo',
+        valorExemplo: 'ABC',
+        tipo: 'string',
+      },
+    ]);
+    expect(campos.some((c) => /\.\d+/.test(c.caminho))).toBe(false);
+    for (const campo of campos) {
+      expect(analisarCaminhoDestino(campo.caminho).ok).toBe(true);
+      expect(analisarCaminhoOrigem(campo.caminhoJsonPath!).ok).toBe(true);
+    }
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]!.local).toBe('matrizVazia[0]');
   });
 
   it('importa arquivo de configuração YAML válido no formato MapeamentoConfig real', async () => {
@@ -438,23 +704,46 @@ describe('6. Tabelas de domínio: duplicidade, renomeação compartilhada e inve
   it('Cenário 5: renomeia um domínio compartilhado atualizando todas as referências em todos os recursos e sentidos', () => {
     const refsAntes = listarReferenciasDominio(
       CONFIG_INICIAL_SINTETICA,
-      'exames_clinica_para_lab'
+      'codigos_exames'
     );
-    expect(refsAntes).toHaveLength(2); // ServiceRequest.toLegado[1] e Observation.toLegado[0]
+    expect(refsAntes).toHaveLength(4);
 
     const { configAtualizada, regrasAtualizadas } = renomearDominioNaConfig(
       CONFIG_INICIAL_SINTETICA,
-      'exames_clinica_para_lab',
+      'codigos_exames',
       'exames_clinica_renomeado'
     );
 
-    expect(regrasAtualizadas).toBe(2);
+    expect(regrasAtualizadas).toBe(4);
     expect(
       configAtualizada.dominios.some((d) => d.nome === 'exames_clinica_renomeado')
     ).toBe(true);
     expect(
       listarReferenciasDominio(configAtualizada, 'exames_clinica_renomeado')
-    ).toHaveLength(2);
+    ).toHaveLength(4);
+  });
+
+  it('impede renomear domínio para um nome já existente ou vazio sem duplicar itens', () => {
+    const { configAtualizada: confDup, regrasAtualizadas: qtdDup, erro: erroDup } =
+      renomearDominioNaConfig(
+        CONFIG_INICIAL_SINTETICA,
+        'codigos_exames',
+        'status_laudo'
+      );
+
+    expect(erroDup).toMatch(/Já existe um domínio com o nome "status_laudo"/i);
+    expect(qtdDup).toBe(0);
+    expect(confDup.dominios.filter((d) => d.nome === 'status_laudo')).toHaveLength(1);
+    expect(confDup.dominios.some((d) => d.nome === 'codigos_exames')).toBe(true);
+    expect(listarReferenciasDominio(confDup, 'codigos_exames')).toHaveLength(4);
+
+    const { regrasAtualizadas: qtdVazio, erro: erroVazio } = renomearDominioNaConfig(
+      CONFIG_INICIAL_SINTETICA,
+      'codigos_exames',
+      '   '
+    );
+    expect(erroVazio).toMatch(/não pode ser vazio/i);
+    expect(qtdVazio).toBe(0);
   });
 
   it('detecta colisão N:1 ao criar tabela inversa', () => {

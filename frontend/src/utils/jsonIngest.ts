@@ -1,6 +1,7 @@
 import yaml from 'js-yaml';
-import type { MapeamentoConfig, RecursoFhir } from '../types/domain';
-import type { CampoFhirSpec, CampoLegado, ErroValidacao, TipoDadoCampo } from '../types/ui';
+import type { MapeamentoConfig } from '../types/domain';
+import type { CatalogoFhir } from '../data/fhirCatalog';
+import type { CampoLegado, ErroValidacao, TipoDadoCampo } from '../types/ui';
 import { validarConfiguracaoDesconhecida } from './configSchema';
 
 export const MAX_JSON_BYTES = 5 * 1024 * 1024; // 5 MB exatos para JSON de exemplo (UC-02 A2)
@@ -27,10 +28,41 @@ function inferirTipo(valor: unknown): TipoDadoCampo {
   return typeof valor as TipoDadoCampo;
 }
 
+function extrairCampoValor(
+  caminho: string,
+  valor: unknown,
+  avisos: ErroValidacao[]
+): CampoLegado[] {
+  if (Array.isArray(valor)) {
+    if (valor.length === 0) {
+      avisos.push({
+        local: caminho,
+        motivo: 'Array vazio no JSON de exemplo: nenhum índice [0] pôde ser inspecionado.',
+        severidade: 'AVISO',
+      });
+      return [];
+    }
+    return extrairCampoValor(`${caminho}[0]`, valor[0], avisos);
+  }
+
+  if (typeof valor === 'object' && valor !== null) {
+    return extrairCamposSimples(valor as Record<string, unknown>, caminho, avisos);
+  }
+
+  return [
+    {
+      caminho,
+      caminhoJsonPath: `$.${caminho}`,
+      valorExemplo: valor === null ? 'null' : String(valor),
+      tipo: inferirTipo(valor),
+    },
+  ];
+}
+
 /**
  * extrai caminhos folha de um JSON de exemplo usando a sintaxe suportada pelo motor:
- * - caminho: Dot Notation com índice [0] quando houver arrays de objetos (ex.: identifier[0].value, numeroPedido)
- * - caminhoJsonPath: subconjunto JSONPath iniciando com "$." (ex.: $.identifier[0].value, $.numeroPedido)
+ * - caminho: Dot Notation com índice [0] quando houver arrays (ex.: identifier[0].value, matriz[0][0], numeroPedido)
+ * - caminhoJsonPath: subconjunto JSONPath iniciando com "$." (ex.: $.identifier[0].value, $.matriz[0][0], $.numeroPedido)
  */
 export function extrairCamposSimples(
   obj: Record<string, unknown>,
@@ -41,42 +73,7 @@ export function extrairCamposSimples(
 
   for (const [chave, valor] of Object.entries(obj)) {
     const caminho = prefixo ? `${prefixo}.${chave}` : chave;
-    const tipo = inferirTipo(valor);
-
-    if (tipo === 'object' && valor !== null) {
-      campos.push(
-        ...extrairCamposSimples(valor as Record<string, unknown>, caminho, avisos)
-      );
-    } else if (tipo === 'array') {
-      const lista = valor as unknown[];
-      if (lista.length > 0 && typeof lista[0] === 'object' && lista[0] !== null) {
-        const caminhoIndexado = `${caminho}[0]`;
-        campos.push(
-          ...extrairCamposSimples(lista[0] as Record<string, unknown>, caminhoIndexado, avisos)
-        );
-      } else if (lista.length > 0) {
-        const caminhoIndexado = `${caminho}[0]`;
-        campos.push({
-          caminho: caminhoIndexado,
-          caminhoJsonPath: `$.${caminhoIndexado}`,
-          valorExemplo: lista[0] === null ? 'null' : String(lista[0]),
-          tipo: inferirTipo(lista[0]),
-        });
-      } else {
-        avisos.push({
-          local: caminho,
-          motivo: 'Array vazio no JSON de exemplo: nenhum índice [0] pôde ser inspecionado.',
-          severidade: 'AVISO',
-        });
-      }
-    } else {
-      campos.push({
-        caminho,
-        caminhoJsonPath: `$.${caminho}`,
-        valorExemplo: valor === null ? 'null' : String(valor),
-        tipo,
-      });
-    }
+    campos.push(...extrairCampoValor(caminho, valor, avisos));
   }
 
   return campos;
@@ -228,7 +225,7 @@ export function lerArquivoJson(file: File): Promise<ResultadoIngestao> {
  */
 export async function importarArquivoConfig(
   file: File,
-  catalogo: Record<RecursoFhir, CampoFhirSpec[]>
+  catalogo: CatalogoFhir
 ): Promise<ResultadoImportacaoConfig> {
   if (file.size > MAX_JSON_BYTES) {
     return {

@@ -2,10 +2,7 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import type { RecursoFhir, SentidoTipo } from '../../types/domain';
 import type { CampoLegado } from '../../types/ui';
-import {
-  EXEMPLOS_FHIR_SINTETICOS,
-  EXEMPLO_LEGADO_SINTETICO,
-} from '../../data/syntheticExamples';
+import { EXEMPLOS_SINTETICOS } from '../../data/syntheticExamples';
 import {
   lerArquivoJson,
   type ResultadoIngestao,
@@ -59,10 +56,8 @@ export const LoadJsonModal: React.FC<Props> = ({
   };
 
   const handleUsarExemplo = () => {
-    const payload =
-      modo === 'EXEMPLO_FHIR_TESTE'
-        ? (EXEMPLOS_FHIR_SINTETICOS[recursoAtual] ?? EXEMPLOS_FHIR_SINTETICOS.ServiceRequest)
-        : EXEMPLO_LEGADO_SINTETICO;
+    const exemplos = EXEMPLOS_SINTETICOS[recursoAtual];
+    const payload = modo === 'EXEMPLO_FHIR_TESTE' ? exemplos.fhir : exemplos.legado;
 
     const jsonTexto = JSON.stringify(payload, null, 2);
     setAba('COLAR');

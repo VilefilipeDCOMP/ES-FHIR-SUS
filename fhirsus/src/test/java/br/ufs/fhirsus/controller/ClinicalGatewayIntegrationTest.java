@@ -1,30 +1,40 @@
 package br.ufs.fhirsus.controller;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabLegacyClient;
+import br.ufs.fhirsus.config.domain.ConfigSintaxeException;
+import br.ufs.fhirsus.config.service.ConfigService;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
 import br.ufs.fhirsus.exception.LabTimeoutException;
 import br.ufs.fhirsus.exception.LabUnavailableException;
 import br.ufs.fhirsus.map.SentidoConversao;
-import br.ufs.fhirsus.mock.LabMockController;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
+import jakarta.persistence.PersistenceException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.InputStream;
+import java.util.Optional;
+import java.util.stream.Stream;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
@@ -40,9 +50,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 class ClinicalGatewayIntegrationTest {
 
+    private static final String CODIGO_LOINC_MAPEADO = "2345-7";
+
     @Autowired WebApplicationContext context;
     @Autowired ValidadorFhir validador;
     @MockitoBean LabLegacyClient labClient;
+    @MockitoBean ConfigService configService;
     @MockitoSpyBean MotorConversaoAdapter motor;
     private final ObjectMapper mapper = new ObjectMapper();
     private MockMvc mvc;
@@ -50,10 +63,68 @@ class ClinicalGatewayIntegrationTest {
     @BeforeEach
     void configurar() {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        when(configService.ativaVersionada()).thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
+    }
+
+    @Test
+    void deveRejeitarPedidoSemConfiguracaoAtivaEAceitarAposAtivacao() throws Exception {
+        when(configService.ativaVersionada()).thenReturn(Optional.empty());
+
+        var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 503, "processing")
+                .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[SEM_CONFIG_ATIVA]")))
+                .andReturn().getResponse();
+        assertTrue(validador.validar(resposta.getContentAsString(), "OperationOutcome").isSuccessful());
+        verifyNoInteractions(labClient);
+
+        when(configService.ativaVersionada()).thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
+        verificarFluxoValidoComConfiguracaoAtiva();
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"HEMOGRAMA", "COLESTEROL", "COLESTEROL-TOTAL", "HDL"})
+    @MethodSource("falhasPersistenciaConfiguracao")
+    void deveRejeitarPedidoComBancoIndisponivelERecuperarNaProximaRequisicao(RuntimeException falhaBanco) throws Exception {
+        when(configService.ativaVersionada())
+                .thenThrow(falhaBanco)
+                .thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
+
+        var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 503, "transient")
+                .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[BANCO_INDISPONIVEL]")))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("detalhe interno"))))
+                .andReturn().getResponse();
+        assertTrue(validador.validar(resposta.getContentAsString(), "OperationOutcome").isSuccessful());
+        verifyNoInteractions(labClient);
+
+        verificarFluxoValidoComConfiguracaoAtiva();
+    }
+
+    private static Stream<RuntimeException> falhasPersistenciaConfiguracao() {
+        return Stream.of(
+                new DataAccessResourceFailureException("detalhe interno da conexão"),
+                new QueryTimeoutException("detalhe interno timeout SQL"),
+                new CannotCreateTransactionException("detalhe interno de transação"),
+                new PersistenceException("detalhe interno JPA")
+        );
+    }
+
+    @Test
+    void deveRejeitarPedidoComConfiguracaoAtivaCorrompidaSemVazarDetalhesERecuperarAposCorrecao() throws Exception {
+        when(configService.ativaVersionada())
+                .thenThrow(new ConfigSintaxeException("Erro de JSON: detalhe interno do banco corrompido", null))
+                .thenReturn(Optional.of(new ConfigService.ConfiguracaoAtiva(1, ConfiguracaoSinteticaTeste.modelo())));
+
+        var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 500, "exception")
+                .andExpect(jsonPath("$.issue[0].diagnostics", startsWith("[CONFIG_ATIVA_INVALIDA]")))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("detalhe interno"))))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("Erro de JSON"))))
+                .andReturn().getResponse();
+        assertTrue(validador.validar(resposta.getContentAsString(), "OperationOutcome").isSuccessful());
+        verifyNoInteractions(labClient);
+
+        verificarFluxoValidoComConfiguracaoAtiva();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"718-7", "4548-4", "6690-2", "2085-9"})
     void deveRejeitarExameSemEquivalenciaAntesDeChamarLaboratorio(String codigo) throws Exception {
         var resposta = verificarOperationOutcome(pedido(codigo), 422, "not-supported")
                 .andExpect(jsonPath("$.issue[0].diagnostics", containsString("CODIGO_SEM_EQUIVALENCIA")))
@@ -63,23 +134,30 @@ class ClinicalGatewayIntegrationTest {
         var resultado = validador.validar(resposta.getContentAsString(), "OperationOutcome");
         assertTrue(resultado.isSuccessful(), () -> resultado.getMessages().toString());
         verifyNoInteractions(labClient);
+
+        verificarFluxoValidoComConfiguracaoAtiva();
     }
 
     @Test
-    void deveManterExameDaDemonstracaoComMapeamentoPadrao() throws Exception {
+    void deveRejeitarCodigoLaboratorialSemEquivalenciaERecuperarNaProximaRequisicao() throws Exception {
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
+                .thenReturn(mapper.readTree("""
+                        {
+                          "status_execucao":"CONCLUIDO",
+                          "numero_protocolo_lab":"LAB-PROT-001",
+                          "laudo_itens":[{"codigoExame":"LAB-LOCAL","situacao":"LIBERADO","resultado":42.5}]
+                        }
+                        """));
+
+        verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 422, "not-supported")
+                .andExpect(jsonPath("$.issue[0].diagnostics", containsString("CODIGO_SEM_EQUIVALENCIA")))
+                .andExpect(jsonPath("$.entry").doesNotExist());
+        verify(labClient).enviarPedidoLegado(any(), anyBoolean(), anyLong());
+
         simularResultadoLaboratorio();
-
-        var resposta = enviar(pedido("EXAME-001"))
+        enviar(pedido(CODIGO_LOINC_MAPEADO))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.resourceType").value("Bundle"))
-                .andExpect(jsonPath("$.entry[1].resource.code.coding[0].code").value("EXAME-001"))
-                .andReturn().getResponse();
-
-        var resultado = validador.validar(resposta.getContentAsString(), "Bundle");
-        assertTrue(resultado.isSuccessful(), () -> resultado.getMessages().toString());
-
-        verify(labClient).enviarPedidoLegado(
-                argThat(pedido -> "LAB-042".equals(pedido.path("codigoExame").asText())), anyBoolean(), anyLong());
+                .andExpect(jsonPath("$.entry[1].resource.code.coding[0].code").value(CODIGO_LOINC_MAPEADO));
     }
 
     @Test
@@ -96,14 +174,27 @@ class ClinicalGatewayIntegrationTest {
 
     @Test
     void deveRejeitarJsonMalformado() throws Exception {
-        verificarOperationOutcome("{\"resourceType\":", 400, "structure")
-                .andExpect(jsonPath("$.issue[0].expression[0]").value("request.body"));
+        verificarOperationOutcome("{\"resourceType\":\"paciente-sintetico-privado\"", 400, "structure")
+                .andExpect(jsonPath("$.issue[0].expression[0]").value("request.body"))
+                .andExpect(jsonPath("$.issue[0].diagnostics", not(containsString("paciente-sintetico-privado"))));
+        verifyNoInteractions(labClient);
+    }
+
+    @Test
+    void deveResponder415ComOperationOutcomeParaContentTypeNaoSuportado() throws Exception {
+        mvc.perform(post("/api/v1/clinical/requests")
+                        .contentType("text/plain")
+                        .content(pedido(CODIGO_LOINC_MAPEADO)))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(content().contentTypeCompatibleWith("application/fhir+json"))
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].code").value("not-supported"));
         verifyNoInteractions(labClient);
     }
 
     @Test
     void deveRejeitarRecursoSemResourceType() throws Exception {
-        ObjectNode pedido = (ObjectNode) mapper.readTree(pedido("EXAME-001"));
+        ObjectNode pedido = (ObjectNode) mapper.readTree(pedido(CODIGO_LOINC_MAPEADO));
         pedido.remove("resourceType");
         verificarOperationOutcome(pedido.toString(), 400, "required")
                 .andExpect(jsonPath("$.issue[0].expression[0]").value("resourceType"));
@@ -112,7 +203,7 @@ class ClinicalGatewayIntegrationTest {
 
     @Test
     void deveRejeitarServiceRequestSemIntent() throws Exception {
-        ObjectNode pedido = (ObjectNode) mapper.readTree(pedido("EXAME-001"));
+        ObjectNode pedido = (ObjectNode) mapper.readTree(pedido(CODIGO_LOINC_MAPEADO));
         pedido.remove("intent");
         verificarOperationOutcome(pedido.toString(), 400, "structure")
                 .andExpect(jsonPath("$.issue[0].diagnostics", containsString("ServiceRequest.intent")))
@@ -126,7 +217,7 @@ class ClinicalGatewayIntegrationTest {
                 .thenThrow(new LabTimeoutException("Timeout no laboratório"),
                         new LabUnavailableException("Laboratório indisponível"));
 
-        String pedido = pedido("EXAME-001");
+        String pedido = pedido(CODIGO_LOINC_MAPEADO);
         verificarOperationOutcome(pedido, 504, "timeout")
                 .andExpect(jsonPath("$.issue[0].expression[0]").value("lab.remote"));
 
@@ -141,9 +232,9 @@ class ClinicalGatewayIntegrationTest {
             ObjectNode laudo = (ObjectNode) chamada.callRealMethod();
             laudo.remove("status");
             return laudo;
-        }).when(motor).converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR));
+        }).when(motor).converter(any(), eq("DiagnosticReport"), eq(SentidoConversao.TO_FHIR), any());
 
-        var resposta = verificarOperationOutcome(pedido("EXAME-001"), 500, "exception")
+        var resposta = verificarOperationOutcome(pedido(CODIGO_LOINC_MAPEADO), 500, "exception")
                 .andExpect(jsonPath("$.issue[0].diagnostics", containsString("DiagnosticReport.status")))
                 .andExpect(jsonPath("$.issue[0].expression[0]", startsWith("Bundle")))
                 .andExpect(jsonPath("$.entry").doesNotExist())
@@ -153,10 +244,62 @@ class ClinicalGatewayIntegrationTest {
         assertTrue(resultado.isSuccessful(), () -> resultado.getMessages().toString());
     }
 
+    @Test
+    void deveCorrelacionarBasedOnComIdentificadorValidoQuandoPrimeiroItemForIncompleto() throws Exception {
+        simularResultadoLaboratorio();
+        ObjectNode pedido = (ObjectNode) mapper.readTree(pedido(CODIGO_LOINC_MAPEADO));
+        pedido.remove("id");
+        var identifiers = pedido.putArray("identifier");
+        identifiers.addObject().put("system", "https://external.example");
+        identifiers.addObject()
+                .put("system", "https://clinica.example/identificadores/pedidos")
+                .put("value", "PED-001");
+
+        var resposta = enviar(pedido.toString())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entry[0].resource.resourceType").value("DiagnosticReport"))
+                .andExpect(jsonPath("$.entry[0].resource.basedOn[0].reference").doesNotExist())
+                .andExpect(jsonPath("$.entry[0].resource.basedOn[0].identifier.system")
+                        .value("https://clinica.example/identificadores/pedidos"))
+                .andExpect(jsonPath("$.entry[0].resource.basedOn[0].identifier.value").value("PED-001"))
+                .andReturn().getResponse();
+
+        verify(labClient).enviarPedidoLegado(
+                argThat(legado -> "PED-001".equals(legado.path("numeroPedido").asText())),
+                anyBoolean(),
+                anyLong());
+        var validacao = validador.validar(resposta.getContentAsString(), "Bundle");
+        assertTrue(validacao.isSuccessful(), () -> validacao.getMessages().toString());
+    }
+
+    private void verificarFluxoValidoComConfiguracaoAtiva() throws Exception {
+        simularResultadoLaboratorio();
+        var resposta = enviar(pedido(CODIGO_LOINC_MAPEADO))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resourceType").value("Bundle"))
+                .andExpect(jsonPath("$.entry[1].resource.code.coding[0].system").value("http://loinc.org"))
+                .andExpect(jsonPath("$.entry[1].resource.code.coding[0].code").value(CODIGO_LOINC_MAPEADO))
+                .andExpect(jsonPath("$.entry[1].resource.valueQuantity.value").value(92.4))
+                .andReturn().getResponse();
+        var resultado = validador.validar(resposta.getContentAsString(), "Bundle");
+        assertTrue(resultado.isSuccessful(), () -> resultado.getMessages().toString());
+        verify(labClient).enviarPedidoLegado(
+                argThat(pedido -> "LAB-042".equals(pedido.path("codigoExame").asText())), anyBoolean(), anyLong());
+    }
+
     private void simularResultadoLaboratorio() {
-        var labMock = new LabMockController();
-        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
-                .thenAnswer(chamada -> labMock.receberPedidoLegado(chamada.getArgument(0), false, 0).getBody());
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenAnswer(chamada -> {
+            ObjectNode pedido = chamada.getArgument(0);
+            ObjectNode resposta = mapper.createObjectNode()
+                    .put("status_execucao", "CONCLUIDO")
+                    .put("numero_protocolo_lab", "LAB-PROT-001");
+            resposta.putArray("laudo_itens").addObject()
+                    .put("codigoExame", pedido.path("codigoExame").asText())
+                    .put("situacao", "LIBERADO")
+                    .put("resultado", 92.4)
+                    .put("unidade", "mg/dL");
+            return resposta;
+        });
     }
 
     private ResultActions verificarOperationOutcome(String pedido, int http, String codigo) throws Exception {
@@ -179,7 +322,9 @@ class ClinicalGatewayIntegrationTest {
     private String pedido(String codigoExame) throws Exception {
         try (InputStream entrada = getClass().getResourceAsStream("/fixtures/solicitacao-servicerequest-isolado.json")) {
             ObjectNode pedido = (ObjectNode) mapper.readTree(entrada);
-            ((ObjectNode) pedido.at("/code/coding/0")).put("code", codigoExame);
+            ((ObjectNode) pedido.at("/code/coding/0"))
+                    .put("system", "http://loinc.org")
+                    .put("code", codigoExame);
             return pedido.toString();
         }
     }

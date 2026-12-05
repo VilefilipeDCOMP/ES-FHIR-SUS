@@ -3,7 +3,11 @@ package br.ufs.fhirsus.config.service;
 import br.ufs.fhirsus.config.entity.AuditoriaMapeamentoEntity;
 import br.ufs.fhirsus.config.repository.AuditoriaMapeamentoRepository;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,10 +26,16 @@ public class AuditoriaService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void registrar(int versaoAtual, Integer versaoAnterior) {
-        repository.save(new AuditoriaMapeamentoEntity(LocalDateTime.now(), versaoAtual, versaoAnterior, responsavel));
+        repository.save(new AuditoriaMapeamentoEntity(
+                LocalDateTime.now(ZoneOffset.UTC), versaoAtual, versaoAnterior, responsavelAtual()));
     }
 
     public String responsavelAtual() {
-        return responsavel;
+        Authentication autenticacao = SecurityContextHolder.getContext().getAuthentication();
+        if (autenticacao == null || !autenticacao.isAuthenticated()
+                || autenticacao instanceof AnonymousAuthenticationToken) {
+            return responsavel;
+        }
+        return autenticacao.getName();
     }
 }

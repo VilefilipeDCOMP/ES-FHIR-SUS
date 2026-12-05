@@ -10,16 +10,16 @@ public final class ValidacaoCaminhos {
     private ValidacaoCaminhos() {
     }
 
-    public static String erroOrigem(String caminho) {
+    public static String erroOrigem(String caminho, String recursoFhir) {
         try {
-            CaminhoJson.origem(caminho);
-            return null;
+            var origem = CaminhoJson.origem(caminho);
+            return recursoFhir == null ? null : ValidacaoCaminhosFhir.erro(recursoFhir, origem);
         } catch (FalhaConversao e) {
             return e.getMessage();
         }
     }
 
-    public static Map<Integer, String> errosDestino(List<String> destinos) {
+    public static Map<Integer, String> errosDestino(List<String> destinos, String recursoFhir) {
         Map<Integer, String> erros = new LinkedHashMap<>();
         SaidaJson saida = new SaidaJson();
         for (int i = 0; i < destinos.size(); i++) {
@@ -28,7 +28,15 @@ public final class ValidacaoCaminhos {
                 continue;
             }
             try {
-                saida.registrar(CaminhoJson.destino(destino), StringNode.valueOf("x"));
+                var caminho = CaminhoJson.destino(destino);
+                if (recursoFhir != null) {
+                    String erro = ValidacaoCaminhosFhir.erro(recursoFhir, caminho);
+                    if (erro != null) {
+                        erros.put(i, erro);
+                        continue;
+                    }
+                }
+                saida.registrar(caminho, StringNode.valueOf("x"));
             } catch (FalhaConversao e) {
                 erros.put(i, e.getMessage());
             }

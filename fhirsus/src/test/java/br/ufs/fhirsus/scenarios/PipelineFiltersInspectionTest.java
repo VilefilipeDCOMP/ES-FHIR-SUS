@@ -1,5 +1,6 @@
 package br.ufs.fhirsus.scenarios;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
 import br.ufs.fhirsus.client.LabClientProperties;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
@@ -62,8 +63,11 @@ class PipelineFiltersInspectionTest {
         // -----------------------------------------------------------------------------------------
         System.out.println("\n" + "-".repeat(85));
         System.out.println(">>> [FILTRO 2 - MOTOR DE CONVERSÃO: FHIR ➔ JSON LEGADO (CT-02)]");
-        MotorConversaoAdapter engine = new MotorConversaoAdapter(null);
-        ObjectNode pedidoLegado = engine.converter(input.serviceRequestNode(), "ServiceRequest", SentidoConversao.TO_LEGADO);
+        var configService = ConfiguracaoSinteticaTeste.servicoComConfiguracaoLegadaAtiva();
+        MotorConversaoAdapter engine = new MotorConversaoAdapter(configService);
+        var configuracao = engine.obterConfiguracaoAtiva();
+        ObjectNode pedidoLegado = engine.converter(
+                input.serviceRequestNode(), "ServiceRequest", SentidoConversao.TO_LEGADO, configuracao);
         System.out.println("SAÍDA DO FILTRO 2 (Payload Legado Gerado para Envio ao Laboratório):");
         System.out.println(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(pedidoLegado));
 
@@ -84,8 +88,10 @@ class PipelineFiltersInspectionTest {
         // -----------------------------------------------------------------------------------------
         System.out.println("\n" + "-".repeat(85));
         System.out.println(">>> [FILTRO 4 - MOTOR DE CONVERSÃO: LEGADO ➔ RECURSOS HL7 FHIR (CT-02)]");
-        ObjectNode diagnosticReport = engine.converter(respostaLab, "DiagnosticReport", SentidoConversao.TO_FHIR);
-        ObjectNode observation = engine.converter(respostaLab.path("laudo_itens").get(0), "Observation", SentidoConversao.TO_FHIR);
+        ObjectNode diagnosticReport = engine.converter(
+                respostaLab, "DiagnosticReport", SentidoConversao.TO_FHIR, configuracao);
+        ObjectNode observation = engine.converter(
+                respostaLab.path("laudo_itens").get(0), "Observation", SentidoConversao.TO_FHIR, configuracao);
 
         System.out.println("Recurso 1 Convertido (DiagnosticReport):");
         System.out.println(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(diagnosticReport));

@@ -6,7 +6,8 @@ import {
   type RecursoFhir,
   type RegraCampo,
 } from '../types/domain';
-import type { CampoFhirSpec, ErroValidacao } from '../types/ui';
+import type { CatalogoFhir } from '../data/fhirCatalog';
+import type { ErroValidacao } from '../types/ui';
 import {
   analisarCaminhoDestino,
   analisarCaminhoOrigem,
@@ -16,6 +17,7 @@ import {
   serializarConfigParaContrato,
   validarDestinosDoSentido,
 } from './mappingValidation';
+import { sintaxeJsonataValida, validarParametroTransformacao } from './validarMapeamentoPorSentido';
 
 export interface ResultadoValidacaoEsquema {
   ok: boolean;
@@ -36,6 +38,7 @@ const CHAVES_REGRA_PERMITIDAS = new Set([
   'tipoConversao',
   'parametroConversao',
   'obrigatorio',
+  'condicaoObrigatoriedade',
 ]);
 const CHAVES_DOMINIO_PERMITIDAS = new Set(['nome', 'equivalencia']);
 const RECURSOS_SET = new Set<string>(RECURSOS_OFICIAIS_FHIR);
@@ -43,14 +46,14 @@ const RECURSOS_SET = new Set<string>(RECURSOS_OFICIAIS_FHIR);
 /**
  * validação estrutural e semântica completa em tempo de execução (RF012 / CT-03 / ConfigValidator.java):
  * - rejeita propriedades desconhecidas (FAIL_ON_UNKNOWN_PROPERTIES)
- * - rejeita TRANSFORMACAO, EXPRESSAO e campos de condição fora do recorte P3
+ * - preserva regras avançadas e verifica a sintaxe das expressões JSONata
  * - valida sintaxe JSONPath na origem ($.campo[0]) e Dot Notation no destino (campo[0].sub)
  * - valida conflitos e lacunas de array nos destinos (SaidaJson)
  * - valida integridade de domínios e referências cruzadas em todos os recursos e sentidos
  */
 export function validarConfiguracaoDesconhecida(
   input: unknown,
-  catalogo?: Record<RecursoFhir, CampoFhirSpec[]>
+  catalogo?: CatalogoFhir
 ): ResultadoValidacaoEsquema {
   if (!ehObjetoPlano(input)) {
     return {
@@ -267,25 +270,17 @@ export function validarConfiguracaoDesconhecida(
 
   if (catalogo) {
     for (const map of configParcial.mapeamentos) {
-      const spec = catalogo[map.recurso] ?? [];
-      if (map.toFHIR.length > 0) {
-        const resumoFhir = avaliarPendenciasRecurso(
-          configParcial,
-          map.recurso,
-          'LEGADO_PARA_FHIR',
-          spec
-        );
-        avisos.push(...resumoFhir.avisosUx);
-      }
-      if (map.toLegado.length > 0) {
-        const resumoLegado = avaliarPendenciasRecurso(
-          configParcial,
-          map.recurso,
-          'FHIR_PARA_LEGADO',
-          spec
-        );
-        avisos.push(...resumoLegado.avisosUx);
-      }
+      if (map.toFHIR.length === 0) continue;
+      const resumoFhir = avaliarPendenciasRecurso(
+        configParcial,
+        map.recurso,
+        'LEGADO_PARA_FHIR',
+        catalogo
+      );
+      avisos.push(...resumoFhir.avisosUx.map((aviso) => ({
+        ...aviso,
+        local: `${map.recurso}.toFHIR (${aviso.local})`,
+      })));
     }
   }
 
@@ -342,7 +337,7 @@ function validarListaRegras(
       if (k === 'condicao' || k === 'condicional') {
         erros.push({
           local: `${rp}.${k}`,
-          motivo: 'Incompatibilidade: campo de condição está fora do recorte do P3.',
+          motivo: 'Use a propriedade "condicaoObrigatoriedade" para informar a condição.',
           severidade: 'ERRO',
         });
       } else if (!CHAVES_REGRA_PERMITIDAS.has(k)) {
@@ -361,19 +356,29 @@ function validarListaRegras(
     const origemRaw =
       typeof itemRegra.caminhoOrigem === 'string' ? itemRegra.caminhoOrigem.trim() : '';
     const paramRaw = itemRegra.parametroConversao;
+    const condicao = itemRegra.condicaoObrigatoriedade;
+    const condicaoTrimada = typeof condicao === 'string' ? condicao.trim() : '';
+    const base = {
+      caminhoDestino: destinoRaw,
+      obrigatorio: obrigatorioRaw === true,
+      ...(condicaoTrimada ? { condicaoObrigatoriedade: condicaoTrimada } : {}),
+    };
 
     destinosParaChecagem.push(destinoRaw);
 
-    if (tipoRaw === 'TRANSFORMACAO' || tipoRaw === 'EXPRESSAO') {
-      erros.push({
-        local: `${rp}.tipoConversao`,
-        motivo: 'fora do recorte do P3: use DIRETA, DOMINIO ou CONSTANTE',
-        severidade: 'ERRO',
-      });
-    } else if (tipoRaw !== 'DIRETA' && tipoRaw !== 'DOMINIO' && tipoRaw !== 'CONSTANTE') {
+    if (tipoRaw !== 'DIRETA' && tipoRaw !== 'DOMINIO' && tipoRaw !== 'CONSTANTE'
+        && tipoRaw !== 'TRANSFORMACAO' && tipoRaw !== 'EXPRESSAO') {
       erros.push({
         local: `${rp}.tipoConversao`,
         motivo: 'obrigatório ([DIRETA, CONSTANTE, DOMINIO, TRANSFORMACAO, EXPRESSAO])',
+        severidade: 'ERRO',
+      });
+    }
+
+    if (condicao != null && (typeof condicao !== 'string' || !sintaxeJsonataValida(condicao))) {
+      erros.push({
+        local: `${rp}.condicaoObrigatoriedade`,
+        motivo: 'Informe uma condição JSONata válida.',
         severidade: 'ERRO',
       });
     }
@@ -422,11 +427,10 @@ function validarListaRegras(
         });
       }
       regrasValidadas.push({
+        ...base,
         caminhoOrigem: origemRaw,
-        caminhoDestino: destinoRaw,
         tipoConversao: 'DIRETA',
         parametroConversao: null,
-        obrigatorio: Boolean(obrigatorioRaw),
       });
     } else if (tipoRaw === 'DOMINIO') {
       const nomeDom = typeof paramRaw === 'string' ? paramRaw.trim() : '';
@@ -444,11 +448,10 @@ function validarListaRegras(
         });
       }
       regrasValidadas.push({
+        ...base,
         caminhoOrigem: origemRaw,
-        caminhoDestino: destinoRaw,
         tipoConversao: 'DOMINIO',
         parametroConversao: nomeDom,
-        obrigatorio: Boolean(obrigatorioRaw),
       });
     } else if (tipoRaw === 'CONSTANTE') {
       const valorConst = typeof paramRaw === 'string' ? paramRaw : '';
@@ -460,10 +463,40 @@ function validarListaRegras(
         });
       }
       regrasValidadas.push({
-        caminhoDestino: destinoRaw,
+        ...base,
         tipoConversao: 'CONSTANTE',
         parametroConversao: valorConst,
-        obrigatorio: Boolean(obrigatorioRaw),
+      });
+    } else if (tipoRaw === 'TRANSFORMACAO') {
+      const parametro = typeof paramRaw === 'string' ? paramRaw.trim() : '';
+      const erroTransformacao = validarParametroTransformacao(parametro);
+      if (erroTransformacao) {
+        erros.push({
+          local: `${rp}.parametroConversao`,
+          motivo: erroTransformacao,
+          severidade: 'ERRO',
+        });
+      }
+      regrasValidadas.push({
+        ...base,
+        caminhoOrigem: origemRaw,
+        tipoConversao: 'TRANSFORMACAO',
+        parametroConversao: parametro,
+      });
+    } else if (tipoRaw === 'EXPRESSAO') {
+      const parametro = typeof paramRaw === 'string' ? paramRaw.trim() : '';
+      if (!parametro || !sintaxeJsonataValida(parametro)) {
+        erros.push({
+          local: `${rp}.parametroConversao`,
+          motivo: 'Informe uma expressão JSONata válida.',
+          severidade: 'ERRO',
+        });
+      }
+      regrasValidadas.push({
+        ...base,
+        caminhoOrigem: origemRaw,
+        tipoConversao: 'EXPRESSAO',
+        parametroConversao: parametro,
       });
     }
   });

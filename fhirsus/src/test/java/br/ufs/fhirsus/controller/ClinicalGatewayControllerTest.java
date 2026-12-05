@@ -1,5 +1,7 @@
 package br.ufs.fhirsus.controller;
 
+import br.ufs.fhirsus.ConfiguracaoSinteticaTeste;
+import br.ufs.fhirsus.auditoria.TentativaTransmissao;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.MotorConversaoAdapter;
 import br.ufs.fhirsus.exception.GlobalExceptionHandler;
@@ -18,6 +20,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -31,12 +35,15 @@ class ClinicalGatewayControllerTest {
     @BeforeEach
     void setUp() {
         ServiceRequestValidator validator = new ServiceRequestValidator();
-        MotorConversaoAdapter engine = new MotorConversaoAdapter(null);
+        var configService = ConfiguracaoSinteticaTeste.servicoComConfiguracaoLegadaAtiva();
+        MotorConversaoAdapter engine = new MotorConversaoAdapter(configService);
         labClient = mock(LabLegacyClient.class);
         ClinicalOrchestratorService service = new ClinicalOrchestratorService(validator, engine, labClient);
         ClinicalGatewayController controller = new ClinicalGatewayController(service);
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .defaultRequest(post("/").requestAttr(TentativaTransmissao.ATRIBUTO,
+                        new TentativaTransmissao(ignorada -> {}, ignorada -> {})))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -237,5 +244,67 @@ class ClinicalGatewayControllerTest {
                 .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
                 .andExpect(jsonPath("$.issue[0].severity").value("error"))
                 .andExpect(jsonPath("$.issue[0].code").value("timeout"));
+    }
+
+    @Test
+    @DisplayName("Issue 03: Deve responder HTTP 502 com OperationOutcome quando item do laboratório vier sem código de exame")
+    void deveResponderHttp502QuandoItemDoLabVierSemCodigo() throws Exception {
+        ObjectNode respostaSemCodigo = mapper.createObjectNode();
+        respostaSemCodigo.put("status_execucao", "CONCLUIDO");
+        respostaSemCodigo.put("codigo_pedido", "PED-001");
+        respostaSemCodigo.putArray("laudo_itens").addObject().put("resultado_valor", "Reagente");
+        when(labClient.enviarPedidoLegado(any(), anyBoolean(), anyLong())).thenReturn(respostaSemCodigo);
+
+        String serviceRequestJson = """
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-006",
+                  "code": { "coding": [{ "code": "EXAME-001" }] }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(serviceRequestJson))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.resourceType").value("OperationOutcome"))
+                .andExpect(jsonPath("$.issue[0].severity").value("error"))
+                .andExpect(jsonPath("$.issue[0].code").value("transient"));
+    }
+
+    @Test
+    @DisplayName("Rota clínica ignora headers de simulação enviados pelo cliente")
+    void deveIgnorarHeadersDeSimulacaoNaRotaClinica() throws Exception {
+        ServiceRequestValidator validator = new ServiceRequestValidator();
+        var configService = ConfiguracaoSinteticaTeste.servicoComConfiguracaoLegadaAtiva();
+        MotorConversaoAdapter engine = new MotorConversaoAdapter(configService);
+        LabLegacyClient cliente = mock(LabLegacyClient.class);
+        when(cliente.enviarPedidoLegado(any(), anyBoolean(), anyLong()))
+                .thenReturn(criarRespostaLabPadrao());
+
+        ClinicalOrchestratorService service = new ClinicalOrchestratorService(validator, engine, cliente);
+        MockMvc mvcSemSimulacao = MockMvcBuilders.standaloneSetup(new ClinicalGatewayController(service))
+                .defaultRequest(post("/").requestAttr(TentativaTransmissao.ATRIBUTO,
+                        new TentativaTransmissao(ignorada -> {}, ignorada -> {})))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        String serviceRequestJson = """
+                {
+                  "resourceType": "ServiceRequest",
+                  "id": "PED-007",
+                  "code": { "coding": [{ "code": "EXAME-001" }] }
+                }
+                """;
+
+        mvcSemSimulacao.perform(post("/api/v1/clinical/requests")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Simular-Falha-Lab", "true")
+                .header("X-Simular-Delay-Lab-Ms", "50000")
+                .content(serviceRequestJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resourceType").value("Bundle"));
+
+        verify(cliente).enviarPedidoLegado(any(), eq(false), eq(0L));
     }
 }

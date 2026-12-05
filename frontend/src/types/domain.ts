@@ -1,8 +1,8 @@
 /** tipos de conversão suportados no editor do P3 (CT-03 / MotorConversao) */
 export type TipoConversao = 'DIRETA' | 'DOMINIO' | 'CONSTANTE';
 
-/** tipos previstos no enum do motor mas fora do recorte do P3 */
-export type TipoConversaoIncompativel = 'TRANSFORMACAO' | 'EXPRESSAO';
+/** Tipos preservados na importação e executados pelo motor de conversão. */
+export type TipoConversaoAvancada = 'TRANSFORMACAO' | 'EXPRESSAO';
 
 export type SentidoTipo = 'LEGADO_PARA_FHIR' | 'FHIR_PARA_LEGADO';
 
@@ -23,19 +23,10 @@ export const RECURSOS_OFICIAIS_FHIR = [
 
 export type RecursoFhir = (typeof RECURSOS_OFICIAIS_FHIR)[number];
 
-/**
- * recorte demonstrável no P3 alinhado ao fluxo laboratorial e fixtures do motor.
- */
-export const RECURSOS_ATIVOS_P3: readonly RecursoFhir[] = [
-  'ServiceRequest',
-  'Observation',
-  'DiagnosticReport',
-  'Patient',
-] as const;
-
 export type RegraBase = {
   caminhoDestino: string;
   obrigatorio: boolean;
+  condicaoObrigatoriedade?: string | null;
 };
 
 export type RegraDireta = RegraBase & {
@@ -56,7 +47,19 @@ export type RegraConstante = RegraBase & {
   parametroConversao: string;
 };
 
-export type RegraCampo = RegraDireta | RegraDominio | RegraConstante;
+export type RegraEditavel = RegraDireta | RegraDominio | RegraConstante;
+
+export type RegraAvancada = RegraBase & {
+  tipoConversao: TipoConversaoAvancada;
+  caminhoOrigem: string;
+  parametroConversao: string;
+};
+
+export type RegraCampo = RegraEditavel | RegraAvancada;
+
+export function temConversaoAvancada(regra: RegraCampo): regra is RegraAvancada {
+  return regra.tipoConversao === 'TRANSFORMACAO' || regra.tipoConversao === 'EXPRESSAO';
+}
 
 export interface Mapeamento {
   recurso: RecursoFhir;

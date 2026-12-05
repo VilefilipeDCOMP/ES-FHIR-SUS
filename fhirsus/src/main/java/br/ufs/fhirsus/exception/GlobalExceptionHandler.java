@@ -1,13 +1,16 @@
 package br.ufs.fhirsus.exception;
 
+import br.ufs.fhirsus.auditoria.AuditoriaTransmissaoIndisponivelException;
 import br.ufs.fhirsus.controller.ClinicalGatewayController;
 import br.ufs.fhirsus.dto.fhir.OperationOutcomeDto;
 import br.ufs.fhirsus.map.FalhaConversao;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * Tratamento global de exceções para a API Gateway.
@@ -32,7 +35,7 @@ public class GlobalExceptionHandler {
         OperationOutcomeDto outcome = OperationOutcomeDto.of(
                 "error",
                 "structure",
-                "JSON de requisição malformado ou sintaticamente inválido: " + ex.getMostSpecificCause().getMessage(),
+                "JSON de requisição malformado ou sintaticamente inválido",
                 "request.body");
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(outcome);
     }
@@ -68,6 +71,36 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(outcome);
     }
 
+    @ExceptionHandler(ConfiguracaoConversaoIndisponivelException.class)
+    public ResponseEntity<OperationOutcomeDto> handleConfiguracaoConversaoIndisponivel(
+            ConfiguracaoConversaoIndisponivelException ex) {
+        var motivo = ex.getMotivo();
+        String tipo = switch (motivo) {
+            case SEM_CONFIG_ATIVA -> "processing";
+            case BANCO_INDISPONIVEL -> "transient";
+            case CONFIG_ATIVA_INVALIDA -> "exception";
+        };
+        HttpStatus status = motivo == ConfiguracaoConversaoIndisponivelException.Motivo.CONFIG_ATIVA_INVALIDA
+                ? HttpStatus.INTERNAL_SERVER_ERROR
+                : HttpStatus.SERVICE_UNAVAILABLE;
+        OperationOutcomeDto outcome = OperationOutcomeDto.of(
+                "error", tipo, "[" + motivo + "] " + ex.getMessage(), null);
+        return ResponseEntity.status(status).body(outcome);
+    }
+
+    @ExceptionHandler(AuditoriaTransmissaoIndisponivelException.class)
+    public ResponseEntity<OperationOutcomeDto> handleAuditoriaTransmissaoIndisponivel(
+            AuditoriaTransmissaoIndisponivelException falha) {
+        if (falha.momento() == AuditoriaTransmissaoIndisponivelException.Momento.DESFECHO) {
+            var outcome = OperationOutcomeDto.of("error", "exception",
+                    "[AUDITORIA_INDISPONIVEL] Não foi possível gravar o desfecho da transmissão.", null);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(outcome);
+        }
+        var outcome = OperationOutcomeDto.of("error", "transient",
+                "[AUDITORIA_INDISPONIVEL] Não foi possível registrar a transmissão antes do envio.", null);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(outcome);
+    }
+
     @ExceptionHandler(InvalidClinicalOutputException.class)
     public ResponseEntity<OperationOutcomeDto> handleInvalidClinicalOutput(InvalidClinicalOutputException ex) {
         OperationOutcomeDto outcome = OperationOutcomeDto.of("error", "exception", ex.getMessage(), ex.getCampo());
@@ -94,5 +127,27 @@ public class GlobalExceptionHandler {
                 "lab.remote"
         );
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(outcome);
+    }
+
+    @ExceptionHandler({ServletRequestBindingException.class, MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<OperationOutcomeDto> handleRequestBinding(Exception ex) {
+        OperationOutcomeDto outcome = OperationOutcomeDto.of(
+                "error",
+                "invalid",
+                "Parâmetro ou cabeçalho de requisição inválido: " + ex.getMessage(),
+                "request"
+        );
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(outcome);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<OperationOutcomeDto> handleGenericException(Exception ex) {
+        OperationOutcomeDto outcome = OperationOutcomeDto.of(
+                "error",
+                "exception",
+                "Erro interno inesperado ao processar a requisição clínica (" + ex.getClass().getSimpleName() + ")",
+                "gateway"
+        );
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(outcome);
     }
 }

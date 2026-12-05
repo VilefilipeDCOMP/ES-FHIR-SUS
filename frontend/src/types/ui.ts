@@ -2,13 +2,6 @@ import type { RecursoFhir, SentidoTipo } from './domain';
 
 export type TipoDadoCampo = 'string' | 'number' | 'boolean' | 'object' | 'array' | 'null';
 
-/**
- * - FHIR_R4: folha primitiva com cardinalidade mínima 1..1 na especificação HL7 FHIR R4.
- * - REGRA_PROJETO: opcional no FHIR R4 base, mas exigido pelo fluxo laboratorial do projeto.
- * - OPCIONAL: facultativo (pode ainda compor um grupoObrigatorioFhir de elemento complexo 1..1).
- */
-export type OrigemObrigatoriedade = 'FHIR_R4' | 'REGRA_PROJETO' | 'OPCIONAL';
-
 export type ContextoTesteKey = `${RecursoFhir}:${SentidoTipo}`;
 
 export interface CampoLegado {
@@ -17,7 +10,8 @@ export interface CampoLegado {
   /** caminho JSONPath correspondente para leitura na origem (ex.: $.numeroPedido) */
   caminhoJsonPath?: string;
   valorExemplo: string;
-  tipo: TipoDadoCampo;
+  tipo?: TipoDadoCampo;
+  manual?: boolean;
 }
 
 export interface CampoFhirSpec {
@@ -25,14 +19,6 @@ export interface CampoFhirSpec {
   caminho: string;
   descricao: string;
   tipo: string;
-  origemObrigatoriedade: OrigemObrigatoriedade;
-  /**
-   * identifica um elemento pai complexo 1..1 na especificação FHIR R4
-   * (ex.: "Observation.code" é satisfeito por "code.coding[0].code" OU "code.text").
-   */
-  grupoObrigatorioFhir?: string;
-  /** indica se o caminho envolve uma coleção (0..*) no JSON FHIR R4 */
-  colecaoFhir?: boolean;
 }
 
 export interface LinhaTerminologiaUI {
@@ -63,14 +49,73 @@ export interface ErroValidacao {
 
 export type EstadoConexaoApi = 'SINCRONIZADO' | 'SEM_CONFIG_ATIVA' | 'ERRO_CONSULTA';
 
+export type OrigemResultado = 'MOTOR' | 'PREVIA_LOCAL';
+
+export type PapelUsuario = 'ADMINISTRADOR' | 'EDITOR';
+
+export interface IdentidadeUsuario {
+  usuario: string;
+  papel: PapelUsuario;
+}
+
+export interface RegistroAuditoriaConfig {
+  datahora: string;
+  versaoAtual: number;
+  versaoAnterior: number | null;
+  responsavel: string;
+}
+
+export interface RegistroAuditoriaTransmissao {
+  id: string;
+  ocorridoEm: string;
+  versaoConfiguracao: number | null;
+  statusHttp: number | null;
+  etapaFalha: string | null;
+  codigoFalha: string | null;
+}
+
+export interface MetadadosPaginacao {
+  size: number;
+  number: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface PaginaAuditoriaTransmissoes {
+  content: RegistroAuditoriaTransmissao[];
+  page: MetadadosPaginacao;
+}
+
+export interface ResumoUsuario {
+  id: number;
+  login: string;
+  papel: PapelUsuario;
+  ativo: boolean;
+}
+
+export interface CadastroUsuarioPayload {
+  login: string;
+  senha: string;
+  papel: PapelUsuario;
+}
+
+export interface ResumoVersaoConfig {
+  versao: number;
+  ativa: boolean;
+  validada: boolean;
+  criadoEm: string;
+  criadoPor: string;
+}
+
 export interface ResultadoOperacao {
-  acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR';
+  acao: 'TESTAR' | 'VALIDAR' | 'SALVAR' | 'IMPORTAR' | 'REATIVAR';
   sucesso: boolean;
   timestamp: string;
   mensagemResumo: string;
   erros: ErroValidacao[];
   avisos: ErroValidacao[];
   payloadSaida?: Record<string, unknown>;
+  origem?: OrigemResultado;
 }
 
 export type ResultadoAcaoLocal = { ok: true } | { ok: false; erro: string };

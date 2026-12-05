@@ -1,4 +1,4 @@
-import type { MapeamentoConfig } from '../types/domain';
+import { temConversaoAvancada, type MapeamentoConfig } from '../types/domain';
 import type { ErroValidacao } from '../types/ui';
 import { FHIR_CATALOG } from '../data/fhirCatalog';
 import { validarConfiguracaoDesconhecida } from '../utils/configSchema';
@@ -201,6 +201,8 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
   let ativa: MapeamentoConfig = carregarPersistencia();
 
   return {
+    modoMock: true,
+
     async buscarConfiguracaoAtiva() {
       return structuredClone(ativa);
     },
@@ -229,6 +231,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
           mensagemResumo: 'Teste abortado: existem inconsistências na configuração.',
           erros: validacao.erros,
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -252,6 +255,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
             },
           ],
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -273,6 +277,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
             },
           ],
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -281,6 +286,16 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
 
       regras.forEach((regra, idx) => {
         const localRegra = `${recurso}.${listaNome}[${idx}]`;
+
+        if (temConversaoAvancada(regra) || regra.condicaoObrigatoriedade) {
+          erros.push({
+            local: localRegra,
+            motivo: 'O teste desta regra requer o motor de conversão conectado. A prévia local executa apenas regras básicas sem condição.',
+            severidade: 'ERRO',
+            alvo: { recurso, sentido, indiceRegra: idx, caminhoDestino: regra.caminhoDestino },
+          });
+          return;
+        }
 
         if (regra.tipoConversao === 'CONSTANTE') {
           const valConst = regra.parametroConversao;
@@ -361,9 +376,33 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
           return;
         }
 
-        const traduzido = Object.prototype.hasOwnProperty.call(dom.equivalencia, bruto)
+        let traduzido = Object.prototype.hasOwnProperty.call(dom.equivalencia, bruto)
           ? dom.equivalencia[bruto]
           : undefined;
+
+        if (traduzido === undefined) {
+          const correspondenciasReversas = Object.entries(dom.equivalencia).filter(
+            ([, destino]) => destino === bruto
+          );
+          if (correspondenciasReversas.length > 1) {
+            erros.push({
+              local: `${localRegra} (${regra.caminhoOrigem} -> ${regra.caminhoDestino})`,
+              motivo: `O código "${bruto}" possui equivalência reversa ambígua na tabela "${dom.nome}" (CONFIGURACAO_INVALIDA).`,
+              severidade: 'ERRO',
+              alvo: {
+                recurso,
+                sentido,
+                indiceRegra: idx,
+                caminhoDestino: regra.caminhoDestino,
+                nomeDominio: dom.nome,
+              },
+            });
+            return;
+          }
+          if (correspondenciasReversas.length === 1) {
+            traduzido = correspondenciasReversas[0]![0];
+          }
+        }
 
         if (traduzido === undefined) {
           erros.push({
@@ -392,6 +431,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
           mensagemResumo: 'Conversão simulada retornou erros.',
           erros,
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -411,6 +451,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
             },
           ],
           avisos: [AVISO_MOCK],
+          origem: 'PREVIA_LOCAL',
         };
       }
 
@@ -422,6 +463,7 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
         erros: [],
         avisos: [AVISO_MOCK],
         payloadSaida: saidaRes.objeto,
+        origem: 'PREVIA_LOCAL',
       };
     },
 
@@ -471,6 +513,24 @@ export function criarMockMappingApi(configPadrao: MapeamentoConfig): MappingGate
         erros: [],
         avisos: [...validacao.avisos, AVISO_MOCK],
         configConfirmada: structuredClone(canonica),
+      };
+    },
+
+    async reativarVersao(versao) {
+      return {
+        acao: 'REATIVAR',
+        sucesso: false,
+        timestamp: new Date().toISOString(),
+        mensagemResumo:
+          'Reativação de versão histórica indisponível no modo mock local.',
+        erros: [
+          {
+            local: 'Modo Mock Local',
+            motivo: `Não é possível reativar a versão ${versao} no armazenamento local de demonstração. Conecte ao servidor Spring Boot.`,
+            severidade: 'ERRO',
+          },
+        ],
+        avisos: [AVISO_MOCK],
       };
     },
   };

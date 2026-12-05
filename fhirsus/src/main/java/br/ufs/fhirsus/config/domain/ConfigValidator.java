@@ -1,15 +1,19 @@
 package br.ufs.fhirsus.config.domain;
 
+import br.ufs.fhirsus.map.AvaliadorJsonata;
+import br.ufs.fhirsus.map.CatalogoTransformacoes;
 import br.ufs.fhirsus.map.DominioValores;
 import br.ufs.fhirsus.map.Mapeamento;
 import br.ufs.fhirsus.map.MapeamentoConfig;
 import br.ufs.fhirsus.map.RegraCampo;
+import br.ufs.fhirsus.map.SentidoConversao;
 import br.ufs.fhirsus.map.TipoConversao;
 import br.ufs.fhirsus.map.ValidacaoCaminhos;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -42,18 +46,36 @@ public class ConfigValidator {
         for (int i = 0; i < c.dominios().size(); i++) {
             DominioValores d = c.dominios().get(i);
             String p = "dominios[" + i + "]";
-            if (vazio(d.nome())) {
-                erros.add(new ErroValidacao(p + ".nome", "obrigatório"));
+            if (d == null) {
+                erros.add(new ErroValidacao(p, "obrigatório"));
                 continue;
             }
-            if (!nomes.add(d.nome())) {
+            if (vazio(d.nome())) {
+                erros.add(new ErroValidacao(p + ".nome", "obrigatório"));
+            } else if (!nomes.add(d.nome())) {
                 erros.add(new ErroValidacao(p + ".nome", "duplicado: " + d.nome()));
             }
-            if (d.equivalencia().isEmpty()) {
-                erros.add(new ErroValidacao(p + ".equivalencia", "deve ter ao menos 1 entrada"));
-            }
+            validarEquivalencias(d, p + ".equivalencia", erros);
         }
         return nomes;
+    }
+
+    private void validarEquivalencias(DominioValores d, String p, List<ErroValidacao> erros) {
+        if (d.equivalencia().isEmpty()) {
+            erros.add(new ErroValidacao(p, "deve ter ao menos 1 entrada"));
+            return;
+        }
+        for (Map.Entry<String, String> entrada : d.equivalencia().entrySet()) {
+            String chave = entrada.getKey();
+            String valor = entrada.getValue();
+            if (vazio(chave)) {
+                erros.add(new ErroValidacao(p, "chave de equivalência não pode ser nula ou em branco"));
+            }
+            if (vazio(valor)) {
+                String campoValor = vazio(chave) ? p : p + "." + chave;
+                erros.add(new ErroValidacao(campoValor, "valor de equivalência não pode ser nulo ou em branco"));
+            }
+        }
     }
 
     private void validarMapeamento(Mapeamento m, String p, Set<String> vistos, Set<String> dominios,
@@ -69,21 +91,24 @@ public class ConfigValidator {
             erros.add(new ErroValidacao(p, "deve ter ao menos 1 regra em toLegado ou toFHIR"));
             return;
         }
-        validarRegras(m.toLegado(), p + ".toLegado", dominios, erros);
-        validarRegras(m.toFHIR(), p + ".toFHIR", dominios, erros);
+        validarRegras(m.toLegado(), p + ".toLegado", m.recurso(), SentidoConversao.TO_LEGADO, dominios, erros);
+        validarRegras(m.toFHIR(), p + ".toFHIR", m.recurso(), SentidoConversao.TO_FHIR, dominios, erros);
     }
 
-    private void validarRegras(List<RegraCampo> regras, String p, Set<String> dominios,
-                               List<ErroValidacao> erros) {
+    private void validarRegras(List<RegraCampo> regras, String p, String recurso, SentidoConversao sentido,
+                               Set<String> dominios, List<ErroValidacao> erros) {
+        String origemFhir = sentido == SentidoConversao.TO_LEGADO ? recurso : null;
+        String destinoFhir = sentido == SentidoConversao.TO_FHIR ? recurso : null;
         for (int i = 0; i < regras.size(); i++) {
-            validarRegra(regras.get(i), p + "[" + i + "]", dominios, erros);
+            validarRegra(regras.get(i), p + "[" + i + "]", origemFhir, dominios, erros);
         }
-        ValidacaoCaminhos.errosDestino(regras.stream().map(RegraCampo::getCaminhoDestino).toList())
+        ValidacaoCaminhos.errosDestino(regras.stream().map(RegraCampo::getCaminhoDestino).toList(), destinoFhir)
                 .forEach((i, msg) -> erros.add(new ErroValidacao(
                         i < 0 ? p : p + "[" + i + "].caminhoDestino", msg)));
     }
 
-    private void validarRegra(RegraCampo r, String rp, Set<String> dominios, List<ErroValidacao> erros) {
+    private void validarRegra(RegraCampo r, String rp, String origemFhir, Set<String> dominios,
+                              List<ErroValidacao> erros) {
         TipoConversao tipo = r.getTipoConversao();
         if (tipo == null) {
             erros.add(new ErroValidacao(rp + ".tipoConversao",
@@ -99,7 +124,7 @@ public class ConfigValidator {
             if (vazio(r.getCaminhoOrigem())) {
                 erros.add(new ErroValidacao(rp + ".caminhoOrigem", "obrigatório (exceto em CONSTANTE)"));
             } else {
-                String erro = ValidacaoCaminhos.erroOrigem(r.getCaminhoOrigem());
+                String erro = ValidacaoCaminhos.erroOrigem(r.getCaminhoOrigem(), origemFhir);
                 if (erro != null) {
                     erros.add(new ErroValidacao(rp + ".caminhoOrigem", erro));
                 }
@@ -107,6 +132,9 @@ public class ConfigValidator {
         }
         if (tipo != null) {
             validarParametro(tipo, r.getParametroConversao(), rp, dominios, erros);
+        }
+        if (r.getCondicaoObrigatoriedade() != null) {
+            validarJsonata(r.getCondicaoObrigatoriedade(), rp + ".condicaoObrigatoriedade", erros);
         }
     }
 
@@ -122,7 +150,7 @@ public class ConfigValidator {
             case DOMINIO -> {
                 if (vazio(parametro)) {
                     erros.add(new ErroValidacao(campo, "obrigatório em DOMINIO (nome do domínio)"));
-                } else if (!dominios.contains(parametro)) {
+                } else if (!dominios.contains(parametro.strip())) {
                     erros.add(new ErroValidacao(campo, "domínio inexistente: " + parametro));
                 }
             }
@@ -131,8 +159,28 @@ public class ConfigValidator {
                     erros.add(new ErroValidacao(campo, "obrigatório em CONSTANTE"));
                 }
             }
-            case TRANSFORMACAO, EXPRESSAO -> erros.add(new ErroValidacao(rp + ".tipoConversao",
-                    "fora do recorte do P3: use DIRETA, DOMINIO ou CONSTANTE"));
+            case TRANSFORMACAO -> {
+                if (vazio(parametro)) {
+                    erros.add(new ErroValidacao(campo, "obrigatório em TRANSFORMACAO"));
+                } else if (!CatalogoTransformacoes.aceita(parametro)) {
+                    erros.add(new ErroValidacao(campo, "transformação inválida ou não suportada: " + parametro));
+                }
+            }
+            case EXPRESSAO -> {
+                if (vazio(parametro)) {
+                    erros.add(new ErroValidacao(campo, "obrigatório em EXPRESSAO (expressão JSONata)"));
+                } else {
+                    validarJsonata(parametro, campo, erros);
+                }
+            }
+        }
+    }
+
+    private void validarJsonata(String expressao, String campo, List<ErroValidacao> erros) {
+        try {
+            AvaliadorJsonata.validar(expressao);
+        } catch (IllegalArgumentException e) {
+            erros.add(new ErroValidacao(campo, e.getMessage()));
         }
     }
 

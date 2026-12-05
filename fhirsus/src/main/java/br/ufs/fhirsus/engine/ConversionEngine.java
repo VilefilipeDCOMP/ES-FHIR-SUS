@@ -1,5 +1,7 @@
 package br.ufs.fhirsus.engine;
 
+import br.ufs.fhirsus.config.service.ConfigService.ConfiguracaoAtiva;
+import br.ufs.fhirsus.map.MapeamentoConfig;
 import br.ufs.fhirsus.map.SentidoConversao;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -9,5 +11,10 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public interface ConversionEngine {
 
-    ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido);
+    MapeamentoConfig obterConfiguracaoAtiva();
+
+    ConfiguracaoAtiva obterConfiguracaoVersionada();
+
+    /** Usa a configuração que o chamador obteve para a requisição. */
+    ObjectNode converter(JsonNode payload, String recurso, SentidoConversao sentido, MapeamentoConfig configuracao);
 }

@@ -1,8 +1,11 @@
 package br.ufs.fhirsus.service;
 
+import br.ufs.fhirsus.auditoria.TentativaTransmissao;
+import br.ufs.fhirsus.auditoria.TentativaTransmissao.Etapa;
 import br.ufs.fhirsus.client.LabLegacyClient;
 import br.ufs.fhirsus.engine.ConversionEngine;
 import br.ufs.fhirsus.exception.InvalidClinicalOutputException;
+import br.ufs.fhirsus.map.MapeamentoConfig;
 import br.ufs.fhirsus.map.SentidoConversao;
 import br.ufs.fhirsus.validacao.ValidadorFhir;
 import br.ufs.fhirsus.validator.ServiceRequestValidator;
@@ -66,6 +69,12 @@ public class ClinicalOrchestratorService {
     }
 
     public ObjectNode processarFluxoCompleto(JsonNode payload, boolean simularFalhaRemota, long delaySimuladoMs) {
+        return processarFluxoCompleto(payload, simularFalhaRemota, delaySimuladoMs,
+                new TentativaTransmissao(ignorada -> {}, ignorada -> {}));
+    }
+
+    public ObjectNode processarFluxoCompleto(JsonNode payload, boolean simularFalhaRemota, long delaySimuladoMs,
+                                            TentativaTransmissao tentativa) {
         log.info("================================================================================");
         log.info(">>> [PIPELINE PIPES & FILTERS] INICIANDO PROCESSAMENTO DA REQUISICAO");
         log.info("================================================================================");
@@ -73,25 +82,26 @@ public class ClinicalOrchestratorService {
         // Filtro 1: Validação estrutural e semântica
         ServiceRequestValidator.ValidClinicalInput input = validator.validar(payload);
         log.info("[FILTRO 1 - VALIDACAO FHIR]: Entrada validada com sucesso!");
-        log.info("  -> Pedido: {} | Exame: {}",
-                input.numeroPedido(), input.codigoExame());
 
         // Filtro 2: Conversão FHIR -> Legado
+        tentativa.marcarEtapa(Etapa.CONFIGURACAO);
+        var ativa = conversionEngine.obterConfiguracaoVersionada();
+        tentativa.usarVersao(ativa.versao());
+        tentativa.marcarEtapa(Etapa.CONVERSAO_ENTRADA);
+        MapeamentoConfig configuracao = ativa.modelo();
         ObjectNode pedidoLegado = conversionEngine.converter(
                 input.serviceRequestNode(),
                 "ServiceRequest",
-                SentidoConversao.TO_LEGADO
+                SentidoConversao.TO_LEGADO,
+                configuracao
         );
-        log.info("[FILTRO 2 - CONVERSAO FHIR -> LEGADO (CT-02)]: Payload gerado:");
-        log.info("  -> {}", pedidoLegado);
+        log.info("[FILTRO 2 - CONVERSAO FHIR -> LEGADO (CT-02)]: Conversao concluida");
 
         // Filtro 3: Envio HTTP ao laboratório com timeout configurável
+        tentativa.prepararDespacho();
         log.info("[FILTRO 3 - DESPACHO HTTP AO LABORATORIO (CT-01 / RF016)]: Enviando via POST...");
         JsonNode respostaLab = labClient.enviarPedidoLegado(pedidoLegado, simularFalhaRemota, delaySimuladoMs);
-        log.info("[FILTRO 3 - RESPOSTA RECEBIDA DO LAB]:");
-        log.info("  -> Status: {} | Protocolo: {}",
-                respostaLab.path("status_execucao").asText(),
-                respostaLab.path("numero_protocolo_lab").asText());
+        log.info("[FILTRO 3 - RESPOSTA RECEBIDA DO LAB]");
 
         // Validação do envelope da resposta laboratorial
         JsonNode laudoItens = respostaLab.path("laudo_itens");
@@ -105,16 +115,16 @@ public class ClinicalOrchestratorService {
         }
 
         // Filtros 4 & 5: Conversão Legado -> FHIR e Composição do Bundle final
+        tentativa.marcarEtapa(Etapa.CONVERSAO_SAIDA);
         log.info("[FILTRO 4 - CONVERSAO LEGADO -> FHIR (CT-02)]: Transformando itens em Observation e DiagnosticReport");
-        ObjectNode bundleFinal = montarBundleLaudoFinal(input, respostaLab);
+        ObjectNode bundleFinal = montarBundleLaudoFinal(input, respostaLab, configuracao);
 
         log.info("[FILTRO 5 - MONTAGEM E CORRELACAO DO BUNDLE FHIR R4 (UC-01)]:");
-        log.info("  -> Bundle ID: {} | Tipo: {} | Total Entradas: {}",
-                bundleFinal.path("id").asText(),
-                bundleFinal.path("type").asText(),
+        log.info("  -> Total de entradas: {}",
                 bundleFinal.path("entry").size());
 
         if (validadorFhir != null) {
+            tentativa.marcarEtapa(Etapa.VALIDACAO_SAIDA);
             var validacaoSaida = validadorFhir.validar(bundleFinal.toString(), "Bundle");
             if (!validacaoSaida.isSuccessful()) {
                 var erro = validacaoSaida.getMessages().stream()
@@ -130,6 +140,7 @@ public class ClinicalOrchestratorService {
             }
             log.info("[FILTRO 5 - CERTIFICACAO FHIR]: Bundle R4 collection certificado com sucesso pelo HAPI FHIR Validator!");
         }
+        tentativa.concluirSucesso();
         log.info("================================================================================");
         log.info(">>> [PIPELINE CONCLUIDO COM SUCESSO - DEVOLVENDO HTTP 200 A CLINICA]");
         log.info("================================================================================");
@@ -137,7 +148,8 @@ public class ClinicalOrchestratorService {
         return bundleFinal;
     }
 
-    private ObjectNode montarBundleLaudoFinal(ServiceRequestValidator.ValidClinicalInput input, JsonNode respostaLab) {
+    private ObjectNode montarBundleLaudoFinal(
+            ServiceRequestValidator.ValidClinicalInput input, JsonNode respostaLab, MapeamentoConfig configuracao) {
         ObjectNode bundle = objectMapper.createObjectNode();
         bundle.put("resourceType", "Bundle");
         bundle.put("id", "bundle-laudo-" + UUID.randomUUID());
@@ -150,7 +162,13 @@ public class ClinicalOrchestratorService {
         String uuidReport = "urn:uuid:" + UUID.randomUUID();
 
         // 1. Converte e enriquece DiagnosticReport
-        ObjectNode diagnosticReport = conversionEngine.converter(respostaLab, "DiagnosticReport", SentidoConversao.TO_FHIR);
+        ObjectNode diagnosticReport = conversionEngine.converter(
+                respostaLab, "DiagnosticReport", SentidoConversao.TO_FHIR, configuracao);
+        if (!"DiagnosticReport".equals(diagnosticReport.path("resourceType").asText())) {
+            throw new InvalidClinicalOutputException(
+                    "O mapeamento do laudo deve gerar um DiagnosticReport.",
+                    "Bundle.entry[0].resource.resourceType");
+        }
         diagnosticReport.put("id", uuidReport.replace("urn:uuid:", ""));
         if (input.subject() != null && input.subject().isObject()) {
             diagnosticReport.set("subject", input.subject().deepCopy());
@@ -173,7 +191,7 @@ public class ClinicalOrchestratorService {
                         ? item.get("codigoExame").asText()
                         : item.path("codigo_analise").asText(null);
                 if (cod == null || cod.isBlank()) {
-                    throw new br.ufs.fhirsus.exception.InvalidPayloadException("Item do laudo laboratorial sem código de exame ('codigoExame' ou 'codigo_analise')");
+                    throw new br.ufs.fhirsus.exception.LabUnavailableException("Item do laudo laboratorial sem código de exame ('codigoExame' ou 'codigo_analise')");
                 }
                 itemNormalizado.put("codigoExame", cod);
 
@@ -183,14 +201,17 @@ public class ClinicalOrchestratorService {
                 }
 
                 JsonNode resultado = obterResultado(item);
-                if (resultado == null) {
-                    itemNormalizado.remove("resultado");
-                } else {
-                    itemNormalizado.set("resultado", resultado);
+                if (!item.path("resultado").isNumber()) {
+                    if (resultado == null) {
+                        itemNormalizado.remove("resultado");
+                    } else {
+                        itemNormalizado.set("resultado", resultado);
+                    }
                 }
 
                 String uuidObs = "urn:uuid:" + UUID.randomUUID();
-                ObjectNode observation = conversionEngine.converter(itemNormalizado, "Observation", SentidoConversao.TO_FHIR);
+                ObjectNode observation = conversionEngine.converter(
+                        itemNormalizado, "Observation", SentidoConversao.TO_FHIR, configuracao);
                 observation.put("id", uuidObs.replace("urn:uuid:", ""));
                 aplicarResultado(observation, resultado);
 
@@ -226,11 +247,20 @@ public class ClinicalOrchestratorService {
         if (!input.serviceRequestFullUrl().isBlank()) {
             return reference.put("reference", input.serviceRequestFullUrl());
         }
-        String id = input.serviceRequestNode().path("id").asText("");
-        if (!id.isBlank()) {
+        String id = ServiceRequestValidator.textoNaoVazio(input.serviceRequestNode().path("id"));
+        if (id != null) {
             return reference.put("reference", "ServiceRequest/" + id);
         }
-        return reference.set("identifier", input.serviceRequestNode().at("/identifier/0").deepCopy());
+        ObjectNode identifierValido = ServiceRequestValidator.primeiroItemValido(
+                input.serviceRequestNode().path("identifier"), "value");
+        if (identifierValido != null) {
+            return reference.set("identifier", identifierValido.deepCopy());
+        }
+        JsonNode fallback = input.serviceRequestNode().at("/identifier/0");
+        if (!fallback.isMissingNode()) {
+            reference.set("identifier", fallback.deepCopy());
+        }
+        return reference;
     }
 
     private JsonNode obterResultado(JsonNode item) {
@@ -245,38 +275,52 @@ public class ClinicalOrchestratorService {
         return valor.isNumber() ? valor : null;
     }
 
-    private static final java.util.Set<String> VALUE_X_FIELDS = new java.util.HashSet<>(java.util.Arrays.asList(
+    private static final java.util.Set<String> VALUE_X_FIELDS = new java.util.LinkedHashSet<>(java.util.Arrays.asList(
             "valueQuantity", "valueCodeableConcept", "valueString", "valueBoolean",
             "valueInteger", "valueRange", "valueRatio", "valueSampledData",
             "valueTime", "valueDateTime", "valuePeriod"
     ));
 
+    private static final java.util.regex.Pattern NUMERO_DECIMAL =
+            java.util.regex.Pattern.compile("[-+]?\\d+([.,]\\d+)?");
+
     private void aplicarResultado(ObjectNode observation, JsonNode resultado) {
-        if (resultado == null) {
-            // Motor produziu valor via regra customizada — preserva tudo que ele gerou
+        // 1. Preserva integralmente qualquer value[x] alternativo (ex.: valueCodeableConcept, valueBoolean)
+        String valorAlternativo = VALUE_X_FIELDS.stream()
+                .filter(f -> !f.equals("valueQuantity"))
+                .filter(observation::has)
+                .findFirst()
+                .orElse(null);
+
+        if (valorAlternativo != null) {
+            VALUE_X_FIELDS.stream()
+                    .filter(f -> !f.equals(valorAlternativo))
+                    .forEach(observation::remove);
             return;
         }
 
-        boolean numerico = resultado.isNumber();
-        boolean motorProduziuValueQuantity = observation.has("valueQuantity") && observation.get("valueQuantity").isObject();
-
-        if (motorProduziuValueQuantity && numerico) {
-            // Motor gerou valueQuantity via regra configurada e o alias tem valor numérico:
-            // complementa o valueQuantity com o valor numérico se ainda não tiver, e remove outros value[x]
+        // 2. Preserva valueQuantity gerado pelo motor quando já possui value numérico (ex.: para_decimal).
+        //    Mas se a quantidade vier sem unidade e o texto original trouxer a unidade (ex.: "99 mg/dL"),
+        //    preservar o valueQuantity descartaria informação clínica; nesse caso cai no fallback textual.
+        if (observation.has("valueQuantity") && observation.get("valueQuantity").isObject()) {
             ObjectNode vq = (ObjectNode) observation.get("valueQuantity");
-            if (!vq.has("value")) {
-                vq.set("value", resultado);
+            boolean quantidadeSemUnidade = !vq.hasNonNull("unit") && !vq.hasNonNull("code");
+            boolean textoResultadoTrazUnidade = resultado != null && resultado.isString()
+                    && !resultado.asText().isBlank()
+                    && !NUMERO_DECIMAL.matcher(resultado.asText().trim()).matches();
+            if (vq.path("value").isNumber() && !(quantidadeSemUnidade && textoResultadoTrazUnidade)) {
+                VALUE_X_FIELDS.stream().filter(f -> !f.equals("valueQuantity")).forEach(observation::remove);
+                return;
             }
-            // Remove outros value[x] incompatíveis (preserva valueQuantity)
-            VALUE_X_FIELDS.stream().filter(f -> !f.equals("valueQuantity")).forEach(observation::remove);
+        }
+
+        if (resultado == null) {
             return;
         }
 
-        // Remove todos os value[x] que o motor possa ter gerado (incluindo valueQuantity quando o alias é string)
+        // 3. Fallback de alias apenas quando nenhum value[x] válido foi gerado pelo motor
         VALUE_X_FIELDS.forEach(observation::remove);
-
-        // Aplica o alias como única representação
-        if (numerico) {
+        if (resultado.isNumber()) {
             observation.putObject("valueQuantity").set("value", resultado);
         } else {
             observation.set("valueString", resultado);

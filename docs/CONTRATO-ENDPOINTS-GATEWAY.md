@@ -52,6 +52,7 @@ O Gateway opera como ponto focal de entrada REST síncrono (ADR03) para as solic
 * **Headers Aceitos:**
   * `Content-Type: application/json` ou `application/fhir+json`
   * `Accept: application/json` ou `application/fhir+json`
+* **Headers de simulação:** não são usados pela rota clínica. `X-Mock-Fail` e `X-Mock-Delay-Ms` pertencem apenas ao mock `/mock/lab/pedidos`.
 
 #### Formato do Payload de Entrada (Acordo CT-01 / Luiz Manoel)
 O Gateway aceita tanto o **Bundle `collection`** contendo o `ServiceRequest` e o `Patient` (modelo oficial de integração do P3), quanto um `ServiceRequest` isolado:
@@ -112,10 +113,12 @@ Todas as respostas da API Gateway seguem estritamente os códigos HTTP acordados
 | :---: | :--- | :--- |
 | **`200 OK`** | Fluxo completo processado com sucesso. Retorna o laudo laboratorial estruturado. | `Bundle` FHIR R4 (`type: collection` contendo `DiagnosticReport` e `Observation`) |
 | **`400 Bad Request`** | JSON sintaticamente quebrado, malformado ou payload vazio. | `OperationOutcome` FHIR R4 |
+| **`415 Unsupported Media Type`** | `Content-Type` de entrada não suportado. | `OperationOutcome` FHIR R4 (`issue.code: not-supported`) |
 | **`422 Unprocessable Entity`** | Recurso semanticamente inválido, tipo não suportado, campos obrigatórios ausentes (`identifier`, `code`) ou falha nas regras de mapeamento. | `OperationOutcome` FHIR R4 |
 | **`502 Bad Gateway`** | Falha remota no laboratório (ex.: 500 do mock) ou laboratório indisponível/fora do ar. | `OperationOutcome` FHIR R4 |
 | **`504 Gateway Timeout`** | O laboratório não respondeu dentro do tempo limite configurado (`lab.client.timeout-ms`). | `OperationOutcome` FHIR R4 |
-| **`500 Internal Server Error`** | Bundle de saída gerado inválido ou falha grave na infraestrutura. | `OperationOutcome` FHIR R4 |
+| **`500 Internal Server Error`** | Bundle de saída gerado inválido, falha grave na infraestrutura ou falha ao gravar o desfecho da transmissão após validar o Bundle. Neste último caso, não retorna Bundle. | `OperationOutcome` FHIR R4 |
+| **`503 Service Unavailable`** | Configuração indisponível ou falha na gravação inicial da transmissão. Na falha de auditoria inicial, o Gateway não despacha ao laboratório. | `OperationOutcome` FHIR R4 |
 
 ---
 
@@ -152,6 +155,6 @@ Conforme padronizado na ADR03 e no CT-04, qualquer falha resulta na seguinte est
    * O Gateway desmembra o Bundle de entrada e chama `motor.converter(serviceRequestNode, "ServiceRequest", SentidoConversao.TO_LEGADO, config)`.
    * Na volta, o Gateway chama `motor.converter(itemLegado, "Observation", SentidoConversao.TO_FHIR, config)` e monta o Bundle `collection` de saída.
 2. **Frente QA (Filipe Ciríaco):**
-   * A suíte de testes do CI deve validar as asserções de cabeçalhos e códigos 200, 400, 422, 502 e 504 contra essa especificação.
+   * A suíte de testes do CI deve validar as asserções de cabeçalhos e códigos 200, 400, 415, 422, 500, 502, 503 e 504 contra essa especificação. Headers de simulação não afetam a rota clínica.
 3. **Frente Configuração (Danilo Campos):**
-   * Os endpoints de configuração (salvar/carregar regras De-Para) pertencem ao contrato CT-04 sob responsabilidade de Danilo/Arthur e rodam em rotas separadas (ex.: `/api/v1/configuracoes`), não interferindo no tráfego clínico do Gateway.
+   * Os endpoints de configuração (salvar/carregar regras De-Para) pertencem ao contrato CT-04 sob responsabilidade de Danilo/Arthur e rodam em rotas separadas (ex.: `/api/config`), não interferindo no tráfego clínico do Gateway.
