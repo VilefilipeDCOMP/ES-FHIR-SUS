@@ -35,7 +35,13 @@ describe('Contrato Frontend <-> Backend (ConfigController e fixtures reais)', ()
     }
 
     const backendValida = JSON.parse(backendConfigValidaRaw) as unknown;
-    expect(validarConfiguracaoDesconhecida(backendValida, FHIR_CATALOG).ok).toBe(true);
+    const validacaoFixture = validarConfiguracaoDesconhecida(backendValida, FHIR_CATALOG);
+    expect(validacaoFixture.ok).toBe(true);
+    expect(validacaoFixture.avisos).toContainEqual(expect.objectContaining({
+      campoDestino: 'active',
+      motivo: expect.stringContaining('exige tipo boolean'),
+      severidade: 'AVISO',
+    }));
   });
 
   it('rejeita as mesmas configurações inválidas do backend (semântica e tipo desconhecido)', () => {

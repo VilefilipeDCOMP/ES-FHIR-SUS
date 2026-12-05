@@ -7,6 +7,11 @@ export interface RequisitoObrigatorioFhir {
   objetosAceitos?: readonly string[];
 }
 
+export interface BindingObrigatorioFhir {
+  nomeValueSet: string;
+  codigosAceitos: readonly string[];
+}
+
 export type CatalogoFhir = Record<RecursoFhir, {
   campos: CampoFhirSpec[];
   requisitos: readonly RequisitoObrigatorioFhir[];
@@ -17,7 +22,10 @@ function campo(caminho: string, descricao: string, tipo: string): CampoFhirSpec 
 }
 
 const tipoRecurso = campo('resourceType', 'Tipo do recurso FHIR', 'code');
-const tipoObrigatorio: RequisitoObrigatorioFhir = { rotulo: 'Tipo do recurso', caminhosAceitos: ['resourceType'] };
+const tipoObrigatorio: RequisitoObrigatorioFhir = {
+  rotulo: 'Tipo do recurso',
+  caminhosAceitos: ['resourceType'],
+};
 const identificadorObrigatorio: RequisitoObrigatorioFhir = {
   rotulo: 'Identificador',
   caminhosAceitos: ['identifier[0].value'],
@@ -25,7 +33,7 @@ const identificadorObrigatorio: RequisitoObrigatorioFhir = {
 };
 const nomeCompletoObrigatorio: RequisitoObrigatorioFhir = {
   rotulo: 'Nome completo',
-  caminhosAceitos: ['name[0].text'],
+  caminhosAceitos: ['name[0].text', 'name[0].family', 'name[0].given[0]'],
   objetosAceitos: ['name', 'name[0]'],
 };
 const codigoObrigatorio: RequisitoObrigatorioFhir = {
@@ -33,6 +41,149 @@ const codigoObrigatorio: RequisitoObrigatorioFhir = {
   caminhosAceitos: ['code.coding[0].code', 'code.text'],
   objetosAceitos: ['code', 'code.coding', 'code.coding[0]'],
 };
+// Bindings Required selecionados para a validação de mapeamentos, conforme HL7 FHIR R4.
+const REQUIRED_VALUESETS_POR_RECURSO: Partial<Record<RecursoFhir, ReadonlyMap<string, BindingObrigatorioFhir>>> = {
+  ServiceRequest: new Map([
+    ['status', {
+      nomeValueSet: 'request-status',
+      codigosAceitos: ['draft', 'active', 'on-hold', 'revoked', 'completed', 'entered-in-error', 'unknown'],
+    }],
+    ['intent', {
+      nomeValueSet: 'request-intent',
+      codigosAceitos: [
+        'proposal',
+        'plan',
+        'directive',
+        'order',
+        'original-order',
+        'reflex-order',
+        'filler-order',
+        'instance-order',
+        'option',
+      ],
+    }],
+  ]),
+  Observation: new Map([
+    ['status', {
+      nomeValueSet: 'observation-status',
+      codigosAceitos: [
+        'registered',
+        'preliminary',
+        'final',
+        'amended',
+        'corrected',
+        'cancelled',
+        'entered-in-error',
+        'unknown',
+      ],
+    }],
+  ]),
+  DiagnosticReport: new Map([
+    ['status', {
+      nomeValueSet: 'diagnostic-report-status',
+      codigosAceitos: [
+        'registered',
+        'partial',
+        'preliminary',
+        'final',
+        'amended',
+        'corrected',
+        'appended',
+        'cancelled',
+        'entered-in-error',
+        'unknown',
+      ],
+    }],
+  ]),
+  Patient: new Map([
+    ['gender', {
+      nomeValueSet: 'administrative-gender',
+      codigosAceitos: ['male', 'female', 'other', 'unknown'],
+    }],
+  ]),
+  Specimen: new Map([
+    ['status', {
+      nomeValueSet: 'specimen-status',
+      codigosAceitos: ['available', 'unavailable', 'unsatisfactory', 'entered-in-error'],
+    }],
+  ]),
+};
+
+export const VARIANTES_VALUE_X_OBSERVATION: ReadonlySet<string> = new Set([
+  'valueQuantity',
+  'valueCodeableConcept',
+  'valueString',
+  'valueBoolean',
+  'valueInteger',
+  'valueRange',
+  'valueRatio',
+  'valueSampledData',
+  'valueTime',
+  'valueDateTime',
+  'valuePeriod',
+]);
+
+const CAMINHOS_NAO_TEXTUAIS_CONHECIDOS: Partial<Record<RecursoFhir, Record<string, 'boolean' | 'decimal' | 'integer'>>> = {
+  Patient: {
+    active: 'boolean',
+    deceasedBoolean: 'boolean',
+    multipleBirthBoolean: 'boolean',
+    multipleBirthInteger: 'integer',
+  },
+  Practitioner: {
+    active: 'boolean',
+  },
+  PractitionerRole: {
+    active: 'boolean',
+  },
+  Organization: {
+    active: 'boolean',
+  },
+  Observation: {
+    'valueQuantity.value': 'decimal',
+    valueBoolean: 'boolean',
+    valueInteger: 'integer',
+    'referenceRange[0].low.value': 'decimal',
+    'referenceRange[0].high.value': 'decimal',
+    'component[0].valueQuantity.value': 'decimal',
+    'component[0].valueBoolean': 'boolean',
+    'component[0].valueInteger': 'integer',
+  },
+};
+
+export function normalizarIndicesCaminhoFhir(caminho: string): string {
+  return caminho.trim().replace(/\[\d+\]/g, '[0]');
+}
+
+export function obterBindingObrigatorioFhir(
+  recurso: RecursoFhir,
+  caminhoDestino: string
+): BindingObrigatorioFhir | undefined {
+  return REQUIRED_VALUESETS_POR_RECURSO[recurso]?.get(caminhoDestino);
+}
+
+export function obterTipoNaoTextualDestinoFhir(
+  recurso: RecursoFhir,
+  caminhoDestino: string,
+  catalogo: CatalogoFhir = FHIR_CATALOG
+): 'boolean' | 'decimal' | 'integer' | 'objeto' | undefined {
+  const normalizado = normalizarIndicesCaminhoFhir(caminhoDestino);
+  for (const req of catalogo[recurso].requisitos) {
+    if (req.objetosAceitos?.includes(normalizado)) {
+      return 'objeto';
+    }
+  }
+  const doCatalogo = catalogo[recurso].campos.find(
+    (c) => normalizarIndicesCaminhoFhir(c.caminho) === normalizado
+  )?.tipo;
+  if (doCatalogo === 'boolean' || doCatalogo === 'decimal' || doCatalogo === 'integer') {
+    return doCatalogo;
+  }
+  const conhecidos = CAMINHOS_NAO_TEXTUAIS_CONHECIDOS[recurso];
+  return conhecidos && Object.prototype.hasOwnProperty.call(conhecidos, normalizado)
+    ? conhecidos[normalizado]
+    : undefined;
+}
 
 
 /**
@@ -82,7 +233,11 @@ export const FHIR_CATALOG: CatalogoFhir = {
       { rotulo: 'Situação do pedido', caminhosAceitos: ['status'] },
       { rotulo: 'Intenção do pedido', caminhosAceitos: ['intent'] },
       codigoObrigatorio,
-      { rotulo: 'Paciente', caminhosAceitos: ['subject.reference', 'subject.display'], objetosAceitos: ['subject'] },
+      {
+        rotulo: 'Paciente',
+        caminhosAceitos: ['subject.reference', 'subject.display'],
+        objetosAceitos: ['subject'],
+      },
     ],
   },
   Observation: {
@@ -94,10 +249,34 @@ export const FHIR_CATALOG: CatalogoFhir = {
       campo('code.text', 'Descrição do exame ou analito', 'string'),
       campo('valueQuantity.value', 'Valor numérico do resultado', 'decimal'),
       campo('valueQuantity.unit', 'Unidade do resultado', 'string'),
+      campo('valueString', 'Resultado textual', 'string'),
+      campo('valueCodeableConcept.coding[0].system', 'Sistema de codificação do resultado', 'uri'),
+      campo('valueCodeableConcept.coding[0].code', 'Código do resultado codificado', 'code'),
+      campo('valueCodeableConcept.text', 'Descrição do resultado codificado', 'string'),
+      campo('valueBoolean', 'Resultado lógico (verdadeiro/falso)', 'boolean'),
+      campo('valueInteger', 'Resultado numérico inteiro', 'integer'),
     ],
     requisitos: [
-      tipoObrigatorio, { rotulo: 'Situação da observação', caminhosAceitos: ['status'] }, codigoObrigatorio,
-      { rotulo: 'Valor do resultado', caminhosAceitos: ['valueQuantity.value'], objetosAceitos: ['valueQuantity'] },
+      tipoObrigatorio,
+      { rotulo: 'Situação da observação', caminhosAceitos: ['status'] },
+      codigoObrigatorio,
+      {
+        rotulo: 'Valor do resultado',
+        caminhosAceitos: [
+          'valueQuantity.value',
+          'valueString',
+          'valueCodeableConcept.coding[0].code',
+          'valueCodeableConcept.text',
+          'valueBoolean',
+          'valueInteger',
+        ],
+        objetosAceitos: [
+          'valueQuantity',
+          'valueCodeableConcept',
+          'valueCodeableConcept.coding',
+          'valueCodeableConcept.coding[0]',
+        ],
+      },
     ],
   },
   DiagnosticReport: {
@@ -122,6 +301,8 @@ export const FHIR_CATALOG: CatalogoFhir = {
       tipoRecurso,
       campo('identifier[0].value', 'Identificador do paciente', 'string'),
       campo('name[0].text', 'Nome completo do paciente', 'string'),
+      campo('name[0].family', 'Sobrenome do paciente', 'string'),
+      campo('name[0].given[0]', 'Nome próprio do paciente', 'string'),
       campo('gender', 'Sexo administrativo', 'code'),
       campo('birthDate', 'Data de nascimento', 'date'),
       campo('active', 'Indica se o registro está ativo', 'boolean'),
@@ -156,6 +337,8 @@ export const FHIR_CATALOG: CatalogoFhir = {
       campo('id', 'Identificador lógico do profissional', 'id'),
       campo('identifier[0].value', 'Identificador do profissional', 'string'),
       campo('name[0].text', 'Nome completo do profissional', 'string'),
+      campo('name[0].family', 'Sobrenome do profissional', 'string'),
+      campo('name[0].given[0]', 'Nome próprio do profissional', 'string'),
     ],
     requisitos: [tipoObrigatorio, identificadorObrigatorio, nomeCompletoObrigatorio],
   },

@@ -4,6 +4,7 @@ import { ROTULOS_CONVERSAO } from './conversionLabels';
 import type {
   DominioValores,
   MapeamentoConfig,
+  RecursoFhir,
   RegraCampo,
   SentidoTipo,
   TipoConversao,
@@ -12,6 +13,7 @@ import type {
 import type { LinhaTerminologiaUI, ResultadoAcaoLocal } from '../../types/ui';
 import {
   detectarChavesDuplicadas,
+  diagnosticarAderenciaRegraFhirR4,
   listarReferenciasDominio,
 } from '../../utils/mappingValidation';
 import {
@@ -22,6 +24,7 @@ import {
 interface Props {
   regra: RegraCampo;
   somenteConstante?: boolean;
+  recurso: RecursoFhir;
   sentido: SentidoTipo;
   configRascunho: MapeamentoConfig;
   tabelaAtual?: DominioValores;
@@ -40,6 +43,7 @@ interface Props {
 export const RuleDrawer: React.FC<Props> = ({
   regra,
   somenteConstante = false,
+  recurso,
   sentido,
   configRascunho,
   tabelaAtual,
@@ -330,6 +334,15 @@ export const RuleDrawer: React.FC<Props> = ({
   const permiteInversa =
     (tipoConversao === 'DIRETA' || tipoConversao === 'DOMINIO') &&
     condicaoTrimada === '';
+  const avisosR4 = sentido === 'LEGADO_PARA_FHIR'
+    ? diagnosticarAderenciaRegraFhirR4({
+        recurso,
+        caminhoDestino,
+        tipoConversao,
+        parametroConversao: valorConstante,
+        codigosDominio: linhas.map(({ codigoFhir }) => codigoFhir.trim()).filter(Boolean),
+      })
+    : [];
 
   return (
     <aside
@@ -862,6 +875,14 @@ export const RuleDrawer: React.FC<Props> = ({
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white p-3 sm:px-5 sm:py-4">
+        {avisosR4.length > 0 && (
+          <div
+            role="note"
+            className="max-h-32 basis-full overflow-auto wrap-break-word rounded-md border border-amber-200 bg-amber-50 p-2 text-[13px] text-amber-900"
+          >
+            {avisosR4.map((aviso) => <p key={aviso}>{aviso}</p>)}
+          </div>
+        )}
         {onRemover && <button
           type="button"
           onClick={onRemover}
